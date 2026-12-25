@@ -1,0 +1,12 @@
+© 2026 Ro's Mystery Night. All rights reserved.
+
+You may open and play the game at its official web page. You may not copy,
+change, republish, sell or host this game, its story, characters, artwork or
+code, in whole or in part, without written permission from the owner.
+
+Some parts were made by others and stay under their own licences:
+- Limelight and Figtree fonts: SIL Open Font License 1.1
+- MQTT.js: MIT License
+- TweetNaCl.js: public domain (Unlicense)
+- MakeHuman character assets: CC0
+This notice does not limit the rights those licences give you in those parts.
