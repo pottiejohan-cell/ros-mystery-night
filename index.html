@@ -82,7 +82,9 @@ main{flex:1;padding-bottom:14px}
 .dlabel{position:absolute;left:0;right:0;top:calc(40% + 84px);text-align:center;font:400 26px Limelight,serif;text-shadow:0 2px 10px #000,0 0 4px #000;animation:dfade 1.9s both}
 .quiet{position:absolute;right:12px;top:calc(env(safe-area-inset-top,0px) + 8px);background:var(--cream);color:var(--dark);font-weight:700;padding:7px 12px;border-radius:6px;box-shadow:0 4px 14px #000a;animation:dfade 1.9s both}
 .cube b.sign{display:block;padding:15px}.cube svg{width:100%;height:100%;display:block}.dlabel small{display:block;font:600 16px Figtree,sans-serif;margin-top:4px}
-.shade{position:absolute;inset:0;background:#020908;animation:shade 1.9s both}@keyframes shade{0%,100%{opacity:0}12%,85%{opacity:.6}}
+.shade{position:absolute;inset:0;background:#020908;animation:shade 1.9s both}.shade.hold{pointer-events:auto}@keyframes shade{0%,100%{opacity:0}12%,85%{opacity:.6}}
+.perk{position:absolute;left:0;right:0;top:27%;display:grid;place-items:center;animation:dfade 2.6s both}.perk>div{width:min(270px,76vw);padding:22px 18px 20px;text-align:center;background:var(--cream);color:var(--dark);border-radius:14px;box-shadow:inset 0 0 0 5px var(--cream),inset 0 0 0 7px var(--brass),0 18px 50px #000c;animation:flip .75s cubic-bezier(.3,.8,.3,1) both}
+.perk svg{display:block;width:92px;margin:0 auto 8px}.perk b{display:block;font:400 30px/1.1 Limelight,Georgia,serif;margin-bottom:6px}.perk span{font-weight:600;line-height:1.3}
 .seek{position:absolute;left:0;right:0;top:27%;margin:auto;max-width:560px;aspect-ratio:7/3;overflow:hidden;box-shadow:0 0 0 3px var(--brass),0 0 0 100vmax #020908cc;animation:dfade 2.2s both}
 .seek img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;animation:pan 2.2s linear both}@keyframes pan{from{transform:scale(1.25) translateX(5%)}to{transform:scale(1.25) translateX(-5%)}}
 .seek i{position:absolute;left:-100%;top:-100%;width:300%;height:300%;background:radial-gradient(circle at 50% 50%,#ffcf7a22 0,#ffcf7a10 7%,#020908f2 14%);animation:lant 2.2s ease-in-out both}
@@ -232,7 +234,7 @@ const Engine={
   const deck=this.shuffle([...w,...h,...c]),n=S.players.length,each=Math.floor(deck.length/n);
   S.players=this.shuffle(S.players);
   S.players.forEach(p=>{p.hand=deck.splice(0,each).sort();p.pos=this.rnd(8);p.out=false;p.seen={};p.lastQ=-1;p.pass=false;p.note=null});
-  S.pub=deck.sort();S.turn=0;S.step="roll";S.roll=0;S.q=null;S.searched=[];S.log=[];S.winner=null;S.winName=S.why=S.c=S.dice=S.last=null;S.gid++;S.phase="play";S.noteId=0;
+  S.pub=deck.sort();S.turn=0;S.step="roll";S.roll=0;S.q=null;S.searched=[];S.log=[];S.winner=null;S.winName=S.why=S.c=S.dice=S.last=S.again=null;S.both=0;S.gid++;S.phase="play";S.noteId=0;
   this.log(S,"The diamond is gone. Nobody leaves the train.");
   if(S.pub.length)this.log(S,"Already cleared: "+S.pub.map(x=>CARDS[x].n).join(", ")+".");
   this.log(S,S.players[0].name+" goes first.");S.rev++},
@@ -243,8 +245,21 @@ const Engine={
   if(alive.length===1){
    if(S.last===alive[0].pid){this.log(S,alive[0].name+" ran out of time.");return this.end(S,null,"late")}
    this.finale(S,alive[0])}
-  do{S.turn=(S.turn+1)%S.players.length}while(S.players[S.turn].out);
-  S.step="roll";S.roll=0;S.q=S.c=null},
+  const cur=S.players[S.turn];
+  if(alive.length>1&&S.again===cur.pid&&!cur.out)this.log(S,cur.name+" goes again.");
+  else do{S.turn=(S.turn+1)%S.players.length}while(S.players[S.turn].out);
+  S.step="roll";S.roll=0;S.q=S.c=S.again=null;S.both=0},
+ // cards other players hold that this player hasn't seen yet, as [card, holder]
+ unseen(S,me){const l=[];S.players.forEach(p=>{if(p!==me)p.hand.forEach(c=>{if(!me.seen[c])l.push([c,p.name])})});return l},
+ // the perks that would help this player right now
+ perks(S,me){const last=S.last===me.pid,k=[];
+  if(this.unseen(S,me).length)k.push("tip");
+  if(!me.pass&&!last)k.push("pass");
+  if(me.lastQ!==me.pos&&!S.searched.includes(me.pos))k.push("both");
+  if(!last)k.push("extra");
+  return k},
+ // an ask or a search is finished: a double action leaves room for the other one
+ acted(S){const me=S.players[S.turn],more=S.both===2&&(me.lastQ!==me.pos||!S.searched.includes(me.pos));S.both=more?1:0;S.step=more?"act":"done"},
  // the last detective left gets one final turn
  finale(S,p){S.last=p.pid;this.log(S,p.name+" is the last detective left, with one final turn to solve it.")},
  end(S,w,why){S.phase="over";S.winner=w;S.winName=w?S.players.find(p=>p.pid===w).name:null;S.why=why||null;S.q=S.c=null},
@@ -264,14 +279,21 @@ const Engine={
    const by=S.players.find(p=>p.pid===S.q.by);by.seen[a.card]=me.name;
    S.q.got.push({card:a.card,from:me.name});(S.q.did=S.q.did||[]).push(pid);this.note(S,by,{k:"shown",items:S.q.got.slice()});
    this.log(S,me.name+" secretly showed "+by.name+" a card.");
-   if(S.q.more.length)S.q.resp=S.q.more.shift();else S.step="done";return}
+   if(S.q.more.length)S.q.resp=S.q.more.shift();else this.acted(S);return}
   if(S.players[S.turn]!==me)return"It isn't your turn";
   if(S.step==="answer")return"Waiting for an answer";
   if(S.step==="reveal")return"Waiting for a card";
   if(a.t==="roll"){if(S.step!=="roll")return"Already rolled";
-   const n=1+this.rnd(6);S.dice={id:(S.dice?S.dice.id:0)+1,pid,n};
-   if(n===5&&S.last===pid){this.log(S,me.name+" rolled a skip, but can still accuse.");S.step="done";return}
-   if(n===5){this.log(S,me.name+" rolled a skip and misses this turn.");this.next(S);return}
+   const can=this.perks(S,me);let n=1+this.rnd(6);if(n===5&&!can.length)n=6; // no perk would help, so a free clue instead
+   S.dice={id:(S.dice?S.dice.id:0)+1,pid,n};
+   if(n===5){
+    const k=S.dice.k=can[this.rnd(can.length)];S.step="act";
+    this.log(S,me.name+" rolled a perk: "+{tip:"a tip-off",pass:"a rail pass",both:"a double action",extra:"an extra turn"}[k]+".");
+    if(k==="tip"){const l=this.unseen(S,me),[c,f]=l[this.rnd(l.length)];me.seen[c]=f;this.note(S,me,{k:"tip",perk:1,items:[{card:c,from:f}]})}
+    if(k==="pass")me.pass=true;
+    if(k==="both")S.both=2;
+    if(k==="extra")S.again=pid;
+    return}
    if(n===6){this.log(S,me.name+" rolled a free clue.");S.step="clue";return}
    S.roll=n;S.step="move";return}
   if(a.t==="clue"){
@@ -296,13 +318,13 @@ const Engine={
     if(p.hand.some(c=>set.includes(c)))yes.push(p.pid);else no.push(p.name)}
    if(yes.length){if(no.length)this.log(S,no.join(", ")+" can't help.");
     S.q={by:pid,who:a.who,how:a.how,where,resp:yes.shift(),more:yes,got:[]};S.step="answer";return}
-   this.log(S,"Nobody could answer "+me.name+"!");this.note(S,me,{k:"none"});S.step="done";return}
+   this.log(S,"Nobody could answer "+me.name+"!");this.note(S,me,{k:"none"});this.acted(S);return}
   if(a.t==="search"){
    if(S.step!=="act")return"Move first";
    if(S.searched.includes(me.pos))return"Already searched";
-   S.searched.push(me.pos);S.step="done";
+   S.searched.push(me.pos);this.acted(S);
    const r=this.rnd(10),car=CARDS["c"+me.pos].n;
-   const pool=[];S.players.forEach(p=>{if(p!==me)p.hand.forEach(c=>{if(!me.seen[c])pool.push([c,p.name])})});
+   const pool=this.unseen(S,me);
    if(r<5&&pool.length){const[c,f]=pool[this.rnd(pool.length)];me.seen[c]=f;this.note(S,me,{k:"tip",items:[{card:c,from:f}]});this.log(S,me.name+" searched the "+car+" and found a tip-off.")}
    else if(r<8){me.pass=true;this.note(S,me,{k:"pass"});this.log(S,me.name+" searched the "+car+" and found a rail pass.")}
    else{this.note(S,me,{k:"dud"});this.log(S,me.name+" searched the "+car+" and found only a sandwich.")}
@@ -334,7 +356,7 @@ const Engine={
   if(deck.length)this.log(S,"Now cleared for everyone: "+deck.map(x=>CARDS[x].n).join(", ")+".");
   if(rest.length<2||!after){S.turn=0;this.end(S,null,rest.length<2?"left":null);return true}
   let none=null;
-  if(cur===me){S.turn=rest.indexOf(after);S.step="roll";S.roll=0;S.q=S.c=null;if(rest.filter(p=>!p.out).length===1)this.finale(S,after)}
+  if(cur===me){S.turn=rest.indexOf(after);S.step="roll";S.roll=0;S.q=S.c=S.again=null;S.both=0;if(rest.filter(p=>!p.out).length===1)this.finale(S,after)}
   else{S.turn=rest.indexOf(cur);
    if(S.step==="reveal"&&S.c.from===pid){S.c=null;S.step="clue"}
    if(S.step==="answer"){
@@ -345,7 +367,7 @@ const Engine={
      for(let k=1;k<rest.length&&keep.length<line.length;k++){const p=rest[(S.turn+k)%rest.length];
       if(!keep.includes(p.pid)&&!done.includes(p.pid)&&p.hand.some(c=>set.includes(c)))keep.push(p.pid)}
      if(keep.length){q.resp=keep.shift();q.more=keep}
-     else{if(!q.got.length){this.log(S,"Nobody else could answer "+cur.name+".");none=cur}S.q=null;S.step="done"}}}}
+     else{if(!q.got.length){this.log(S,"Nobody else could answer "+cur.name+".");none=cur}S.q=null;this.acted(S)}}}}
   rest.forEach(p=>this.note(S,p,{k:"left",who:me.name,items:dealt.get(p).map(c=>({card:c,from:me.name})),pub:deck.slice(),none:p===none}));
   return true},
  // host steps in for someone who dropped off
@@ -354,12 +376,12 @@ const Engine={
   if(S.step==="answer"){const p=S.players.find(p=>p.pid===S.q.resp),m=[S.q.who,S.q.how,S.q.where].filter(c=>p.hand.includes(c));
    return this.act(S,p.pid,{t:"show",card:m[this.rnd(m.length)]})}
   if(S.step==="reveal"){const m=this.showable(S);return this.act(S,S.c.from,{t:"show",card:m[this.rnd(m.length)]})}
-  this.log(S,S.players[S.turn].name+"'s turn was skipped.");this.next(S);S.rev++},
+  this.log(S,S.players[S.turn].name+"'s turn was skipped.");S.again=null;this.next(S);S.rev++},
  waiting(S){return S.phase!=="play"?null:S.step==="answer"?S.q.resp:S.step==="reveal"?S.c.from:S.players[S.turn].pid},
  view(S,pid,online){
   const me=S.players.find(p=>p.pid===pid),v={code:S.code,gid:S.gid,rev:S.rev,phase:S.phase,me:pid,host:S.host,log:S.log.slice(-40),
    players:S.players.map(p=>({pid:p.pid,name:p.name,col:p.col,pos:p.pos,out:!!p.out,n:p.hand?p.hand.length:0,on:online?online(p.pid):true}))};
-  if(S.phase!=="lobby"){Object.assign(v,{turn:(S.players[S.turn]||{}).pid,dice:S.dice,last:S.last,step:S.step,roll:S.roll,searched:S.searched,pub:S.pub,waiting:this.waiting(S)});
+  if(S.phase!=="lobby"){Object.assign(v,{turn:(S.players[S.turn]||{}).pid,dice:S.dice,last:S.last,step:S.step,both:S.both,again:S.again,roll:S.roll,searched:S.searched,pub:S.pub,waiting:this.waiting(S)});
    if(me)Object.assign(v,{hand:me.hand,seen:me.seen,pass:me.pass,lastQ:me.lastQ,note:me.note});
    if(S.q){v.q={by:S.q.by,who:S.q.who,how:S.q.how,where:S.q.where,resp:S.q.resp}}
    if(S.c){v.c=S.c;if(S.c.from===pid)v.can=this.showable(S)}
@@ -485,7 +507,7 @@ function netMsg(){
 let nets=[],S=null,V=null,code=null,name=LS.g("name")||"",tab="train",hostPub=null,lastPong=0,lastNet=0,seenOn={},noteSeen=0,err="",timer=null,wake=null,sentAt=0;
 const isHost=()=>!!S;
 // channel name keeps the old game name on purpose; players never see it
-const top_=x=>"karoocomet/v2/"+code+"/"+x;
+const top_=x=>"rosmysterynight/v2/"+code+"/"+x;
 function pub(topic,o){const m=JSON.stringify(o);nets.forEach(c=>{if(c.connected)c.publish(top_(topic),m)})}
 function netUp(){return!!bots||nets.some(c=>c.connected)}
 function connect(){startAt=Date.now();
@@ -565,7 +587,7 @@ function setV(v){
  if(old&&(v.gid!==old.gid||v.phase!==old.phase)){close();endClose();if(v.phase==="play")tab="train"}
  if(old&&old.step!==v.step)close();
  LS.s("in",{code:v.code,host:isHost()});
- if(v.note&&v.note.id>Math.max(noteSeen,LS.g("n"+v.code+v.gid)||0)){noteSeen=v.note.id;LS.s("n"+v.code+v.gid,noteSeen);const hold=!old?0:/tip|pass|dud/.test(v.note.k)?2100:v.note.k==="wrong"?1300:0;hold?noteWait=setTimeout(()=>V&&V.gid===v.gid&&V.phase==="play"?showNote(v.note):0,hold):v.phase==="play"?showNote(v.note):0}
+ if(v.note&&v.note.id>Math.max(noteSeen,LS.g("n"+v.code+v.gid)||0)){noteSeen=v.note.id;LS.s("n"+v.code+v.gid,noteSeen);const hold=!old?0:v.note.perk?1850:/tip|pass|dud/.test(v.note.k)?2100:v.note.k==="wrong"?1300:0;hold?noteWait=setTimeout(()=>V&&V.gid===v.gid&&V.phase==="play"?showNote(v.note):0,hold):v.phase==="play"?showNote(v.note):0}
  else if(!due(v)&&v.step==="clue"&&v.turn===ME&&old&&old.step!=="clue")noteWait=setTimeout(()=>V&&V.step==="clue"&&V.turn===ME&&sheet.hidden?clueSheet():0,old.dice?.id!==v.dice?.id?2000:0);
  if(old&&v.waiting===ME&&old.waiting!==ME){try{navigator.vibrate?.(120)}catch{}}
  const before=tab==="train"&&old&&old.phase==="play"&&v.phase==="play"?tokRects():null;draw();if(old&&(v.gid!==old.gid||v.phase!==old.phase))scrollTo(0,0);if(!old&&v.phase==="lobby"&&!LS.g("told"))story();if(before)slide(before,old,v);effects(old,v)}
@@ -590,12 +612,14 @@ let shown="";function put(html,low){if(html===shown&&app.firstChild)return false
 /* ---------- effects: decoration only, never needed to play ---------- */
 const fxBox=$("#fx");function fx(html,ms){const d=document.createElement("div");d.innerHTML=html;fxBox.append(d);setTimeout(()=>d.remove(),calm.matches?Math.min(ms,1200):ms)}
 const FACE={1:[4],2:[0,8],3:[0,4,8],4:[0,2,6,8]};
-const SIGN={5:`<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="14" fill="none" stroke="#b3261a" stroke-width="5"/><path d="M10.5 29.5 29.5 10.5" stroke="#b3261a" stroke-width="5"/></svg>`,6:`<svg viewBox="0 0 40 40"><circle cx="17" cy="17" r="10.5" fill="#a9d5de" stroke="#2a1a10" stroke-width="4"/><path d="m25 25 10 10" stroke="#2a1a10" stroke-width="6" stroke-linecap="round"/></svg>`};
+const PERK={tip:["Tip-off","A secret look at a card another player holds"],pass:["Rail pass","Ride to any carriage on a later turn"],both:["Double action","Ask and search here this turn"],extra:["Extra turn","You go again when this turn ends"]};
+const SIGN={5:`<svg viewBox="0 0 40 40"><path d="M20 12C9 12 9 2 15 4c3 1 5 5 5 8 0-3 2-7 5-8 6-2 6 8-5 8" fill="none" stroke="#b8791c" stroke-width="3.2" stroke-linejoin="round"/><rect x="5" y="12" width="30" height="8" rx="1.5" fill="#c9341f"/><rect x="7" y="20" width="26" height="16" rx="1.5" fill="#a92614"/><path d="M20 12v24" stroke="#f0c060" stroke-width="5"/></svg>`,6:`<svg viewBox="0 0 40 40"><circle cx="17" cy="17" r="10.5" fill="#a9d5de" stroke="#2a1a10" stroke-width="4"/><path d="m25 25 10 10" stroke="#2a1a10" stroke-width="6" stroke-linecap="round"/></svg>`};
 const face=v=>SIGN[v]||Array.from({length:9},(_,i)=>FACE[v].includes(i)?"<i></i>":"<span></span>").join("");
-function dice(n,who){const o=[1,2,3,4,5,6].filter(x=>x!==n),F=[[n,""],[o[0],"rotateY(-90deg) "],[o[4],"rotateX(90deg) "],[o[2],"rotateY(180deg) "],[o[3],"rotateY(90deg) "],[o[1],"rotateX(-90deg) "]];
- const you=who==="You",t=esc(who)+(n===5?" rolled a skip":n===6?" rolled a free clue":" rolled "+n);
+function dice(n,who,k="extra"){const o=[1,2,3,4,5,6].filter(x=>x!==n),F=[[n,""],[o[0],"rotateY(-90deg) "],[o[4],"rotateX(90deg) "],[o[2],"rotateY(180deg) "],[o[3],"rotateY(90deg) "],[o[1],"rotateX(-90deg) "]];
+ const you=who==="You",t=esc(who)+(n===5?" rolled a perk":n===6?" rolled a free clue":" rolled "+n);
  if(!you&&(tab!=="train"||!sheet.hidden))return fx(`<div class="quiet">${t}</div>`,1900);
- fxBox.querySelector(".dice")?.parentNode.remove();fx(`<div class="shade"></div><div class="dice"><div class="hop"><div class="cube">${F.map(([v,x])=>`<b class="${SIGN[v]?"sign":""}" style="transform:${x}translateZ(48px)">${face(v)}</b>`).join("")}</div></div></div><div class="dlabel">${t}${n===5?`<small>${V.last===V.turn&&V.step==="done"?"But it's the last chance, so an accusation still counts":you?"You miss this turn":"They miss this turn"}</small>`:n===6?"<small>Or a ride to any carriage</small>":""}</div>`,1900)}
+ fxBox.querySelector(".dice")?.parentNode.remove();fx(`<div class="shade${n===5&&you?" hold":""}"></div><div class="dice"><div class="hop"><div class="cube">${F.map(([v,x])=>`<b class="${SIGN[v]?"sign":""}" style="transform:${x}translateZ(48px)">${face(v)}</b>`).join("")}</div></div></div><div class="dlabel">${t}${n===5?`<small>${PERK[k][0]}</small>`:n===6?"<small>Or a ride to any carriage</small>":""}</div>`,1900)}
+function perk(k){const[t,s]=PERK[k];fx(`<div class="shade"></div><div class="perk"><div>${SIGN[5]}<b>${t}</b><span>${s}</span></div></div>`,2600)}
 function banner(t,s){fx(`<div class="banner">${esc(t)}${s?`<small>${esc(s)}</small>`:""}</div>`,1700)}
 function seek(car){fx(`<div class="seek">${pic(car)}<i></i><span>Searching the ${CARDS[car].n}…</span></div>`,2200)}
 function blackout(){fx(`<div class="black"></div>`,1500)}
@@ -613,7 +637,10 @@ function effects(old,v){if(!old||old.code!==v.code)return;
  if(v.phase==="play"&&(old.phase!=="play"||old.gid!==v.gid)){banner("All aboard!","The diamond is gone");return}
  if(old.phase==="play"&&v.phase==="over"){if(v.why!=="left")ending(v.sol,!!v.winner,v.winner&&v.winner!==ME?v.winName||"":v.winner?"You":"");return}
  if(v.phase!=="play")return;
- const rolled=v.dice&&v.dice.id!==old.dice?.id&&v.players.some(p=>p.pid===v.dice.pid);if(rolled)dice(v.dice.n,v.dice.pid===ME?"You":pl(v.dice.pid).name);
+ const rolled=v.dice&&v.dice.id!==old.dice?.id&&v.players.some(p=>p.pid===v.dice.pid);if(rolled)dice(v.dice.n,v.dice.pid===ME?"You":pl(v.dice.pid).name,v.dice.k);
+ // the tip-off has its own card to show, the other perks get a gift card
+ if(rolled&&v.dice.n===5&&v.dice.pid===ME&&v.dice.k!=="tip"){const id=v.dice.id;setTimeout(()=>{if(V&&V.phase==="play"&&V.dice?.id===id)perk(V.dice.k)},1800)}
+ if(v.turn===ME&&old.turn===ME&&old.again===ME&&v.step==="roll"&&old.step!=="roll")banner("Extra turn","Roll again");
  if(v.searched.length>old.searched.length&&(v.turn===ME||tab==="train"&&sheet.hidden))seek("c"+v.searched[v.searched.length-1]);
  if(v.players.some((p,i)=>p.out&&old.players.find(q=>q.pid===p.pid&&!q.out)))blackout();
  const finale=v.last&&!old.last;if(finale)setTimeout(()=>{if(V&&V.phase==="play"&&V.last)banner(V.last===ME?"Your last chance":"One last chance",V.last===ME?"Solve it this turn, or the thief gets away":pl(V.last).name+" has one turn to solve it")},rolled?1900:1500);
@@ -630,7 +657,7 @@ function why(id){return V.hand.includes(id)?"in your hand":V.pub.includes(id)?"c
 function showNote(n){
  if(n.k==="left"){const list=(t,a,f)=>a.length?`<h3 style="margin:16px 0 8px">${t}</h3><div class="cards three">${a.map((c,i)=>card(c,f,"","flip",i)).join("")}</div>`:"";
   return show(`<h2>${esc(n.who)} has left</h2><p>${n.items.length?"Their cards were shared out equally.":"There weren't enough cards to share equally, so everyone gets to see them."}${n.none?" Nobody else could answer your question.":""}</p>${list("Now in your hand",n.items.map(x=>x.card))}${list("Cleared for everyone",n.pub)}<p></p><button class="go" style="width:100%" data-a="close">Got it</button>`)}
- const T={shown:["Between you and them","Only you can see this. It's marked off in your notebook."],tip:["A tip-off!","Found under a seat cushion. Only you can see this."],pass:["A rail pass!","Next time you move, you can go to any carriage. It keeps until you need it."],dud:["One stale sandwich","No clues here. Someone will be hungry, though."],none:["Silence…","Nobody could show you a card. If none of the three is yours or already cleared, you've cracked it."],clue:["Your free clue","Only you can see this. It's marked off in your notebook. You can still ask or search where you are."],wrong:["Wrong accusation","You're off the case, but you still have to answer questions."]}[n.k];
+ const T={shown:["Between you and them","Only you can see this. It's marked off in your notebook."],tip:["A tip-off!",(n.perk?"Your perk is a secret look at another player's card.":"Found under a seat cushion.")+" Only you can see this."],pass:["A rail pass!","Next time you move, you can go to any carriage. It keeps until you need it."],dud:["One stale sandwich","No clues here. Someone will be hungry, though."],none:["Silence…","Nobody could show you a card. If none of the three is yours or already cleared, you've cracked it."],clue:["Your free clue","Only you can see this. It's marked off in your notebook. You can still ask or search where you are."],wrong:["Wrong accusation","You're off the case, but you still have to answer questions."]}[n.k];
  show(`<h2>${T[0]}</h2><p>${T[1]}</p>${n.items?`<div class="cards ${n.items.length===1?"one":""}">${n.items.map((c,i)=>card(c.card,"from "+c.from,"","flip",i)).join("")}</div>`:""}<p></p><button class="go" style="width:100%" data-a="close">Got it</button>`)}
 function answerSheet(){const q=V.q;show(`<h2>${esc(pl(q.by).name)} is asking you</h2><p>Was it <b>${CARDS[q.who].n}</b>, with the <b>${CARDS[q.how].n.toLowerCase()}</b>, hidden in the <b>${CARDS[q.where].n}</b>? Tap one card to show them in secret.</p><div class="cards ${[q.who,q.how,q.where].filter(c=>V.hand.includes(c)).length===3?"three":""}">${[q.who,q.how,q.where].filter(c=>V.hand.includes(c)).map(c=>card(c,"Show this",`data-show="${c}"`)).join("")}</div>`)}
 function revealSheet(){show(`<h2>${esc(pl(V.c.by).name)} rolled a free clue</h2><p>Choose one of your cards to show them in secret.${V.can.length<V.hand.length?" They've already seen the faded ones.":""}</p><div class="cards three">${V.hand.map(c=>card(c,V.can.includes(c)?"Show this":"Already seen",V.can.includes(c)?`data-show="${c}"`:"disabled")).join("")}</div>`)}
@@ -647,7 +674,7 @@ function home(){const h=(location.hash.slice(1).match(/^[A-Za-z]{5}$/)||[""])[0]
  <label for="cd">Game code</label><div class="row"><input id="cd" maxlength="5" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="5 letters" value="${esc(h||cd0)}"><button class="go" data-a="join" style="flex:0 0 110px">Join</button></div>
  <p class="dim" style="text-align:center;margin:16px 0 8px">or</p><div class="stack">${window.KC_DEMO?`<button class="go" data-a="demo">Try it with 3 robot players</button><div class="row"><button class="ghost" data-a="seewin">Watch: solved</button><button class="ghost" data-a="seelose">Watch: thief escapes</button></div>`:""}<button class="ghost" data-a="host">Host a new game</button><div class="row"><button class="ghost" data-a="story">The story</button><button class="ghost" data-a="rules">How to play</button></div></div><p></p>`;place()}
 let cd0="";
-function rules(){show(`<h2>How to play</h2><p>There are 7 passengers, 7 tricks and 8 carriages. One of each is the answer. All the other cards are dealt out, so any card you hold or see is <b>not</b> the answer.</p><p><b>On your turn</b></p><ol><li>Roll the dice:<br><b>1 to 4</b> Tap a glowing carriage to move.<br><b>Free clue</b> Stay where you are and pick a player, who shows you one of their cards in secret. Or ride to any carriage instead.<br><b>Skip</b> You miss this turn.</li><li>Then do one thing where you are:<br><b>Ask</b> about a passenger and a trick in that carriage. The next player who holds one of the three must secretly show you a card. With 4 or more players, two people answer.<br><b>Search</b> the carriage, once per game each. You may find a tip-off, a rail pass or nothing.</li><li>End your turn, or accuse.</li></ol><p><b>Accuse</b> on your turn when you're sure. All three right wins. Any part wrong and you're out, but you still answer questions. The last detective left gets one final turn. If they don't solve it, the thief gets away.</p><p><b>Leaving:</b> tap Cards, then Leave. That player's cards are shared out equally, and any left over are shown to everyone.</p><p>You can't ask twice in a row from the same carriage. Your notebook marks off cards you've seen; tap any other line to add your own ✕, ? or ✓.</p><p>The host's phone runs the game, so keep it unlocked with the game open. If the host leaves, another phone takes over.</p><button class="go" style="width:100%" data-a="close">Got it</button>`)}
+function rules(){show(`<h2>How to play</h2><p>There are 7 passengers, 7 tricks and 8 carriages. One of each is the answer. All the other cards are dealt out, so any card you hold or see is <b>not</b> the answer.</p><p><b>On your turn</b></p><ol><li>Roll the dice:<br><b>1 to 4</b> Tap a glowing carriage to move.<br><b>Free clue</b> Stay where you are and pick a player, who shows you one of their cards in secret. Or ride to any carriage instead.<br><b>Perk</b> Stay where you are and get one at random: a secret look at another player's card, a rail pass for a later turn, a double action (ask and search this turn) or an extra turn.</li><li>Then do one thing where you are:<br><b>Ask</b> about a passenger and a trick in that carriage. The next player who holds one of the three must secretly show you a card. With 4 or more players, two people answer.<br><b>Search</b> the carriage, once per game each. You may find a tip-off, a rail pass or nothing.</li><li>End your turn, or accuse.</li></ol><p><b>Accuse</b> on your turn when you're sure. All three right wins. Any part wrong and you're out, but you still answer questions. The last detective left gets one final turn. If they don't solve it, the thief gets away.</p><p><b>Leaving:</b> tap Cards, then Leave. That player's cards are shared out equally, and any left over are shown to everyone.</p><p>You can't ask twice in a row from the same carriage. Your notebook marks off cards you've seen; tap any other line to add your own ✕, ? or ✓.</p><p>The host's phone runs the game, so keep it unlocked with the game open. If the host leaves, another phone takes over.</p><button class="go" style="width:100%" data-a="close">Got it</button>`)}
 function story(){LS.s("told",1);show(`<h2>The story</h2>${STORY.open.map(p=>`<p>${p}</p>`).join("")}<h3 style="margin:20px 0 4px">The suspects</h3>${WHO.map(c=>`<div class="sus">${mini(c[0])}<div><b>${esc(c[2])}</b>, ${esc(c[3])}<br>${esc(MOTIVE[c[0]])}</div></div>`).join("")}<p class="dim">Everyone has a motive, but the thief changes every game. Don't take these as clues.</p><div class="foot"><button class="go" data-a="close">Got it</button></div>`)}
 function draw(){
  if(!code){if(!$("#nm"))home();return}
@@ -658,7 +685,7 @@ function draw(){
   put(`${SCENE}<div class="top title" style="margin:-78px 0 44px"><h2 style="font-size:34px">Boarding</h2><button class="ghost" data-a="leave">Leave</button></div>${bar?`<div style="margin-bottom:44px">${bar}</div>`:""}<div class="ticket"><div style="text-align:center">Game code</div><div class="code">${esc(V.code)}</div><p class="dim sm" style="text-align:center;margin:0">Everyone types this code to join.</p>${link?`<p></p><button class="go" style="width:100%" data-a="share">Share invite link</button>`:""}</div><div class="box"><b>${V.players.length} of 6 on board</b>${V.players.map(p=>`<div class="pl">${tok(p)}<span>${esc(p.name)}${p.pid===V.host?" (host)":""}${p.pid===ME?" (you)":""}</span></div>`).join("")}</div>${isHost()?`<button class="go" data-a="start" ${V.players.length<2?"disabled":""}>Start the game</button><p class="dim sm">Best with 3 to 6. Keep this phone unlocked while you play.</p>`:`<p>Waiting for the host to start…</p>`}<div class="row"><button class="ghost" data-a="story">The story</button><button class="ghost" data-a="rules">How to play</button></div><p></p>`,1);return}
  if(V.phase==="over"){const w=V.winner&&{pid:V.winner,name:V.winName||pl(V.winner).name},left=V.why==="left";put(`${bar}${SCENE}<h1 class="title">${w?(w.pid===ME?"You solved it!":esc(w.name)+" wins!"):left?"Nobody wins":"It got away!"}</h1><p>${w?STORY.solved:left?"Everyone else has left the train, so the case stays open.":(V.why==="late"?"The last detective ran out of time. ":"Every detective got it wrong. ")+STORY.unsolved} Here's what happened:</p><div class="cards three">${V.sol.map((c,i)=>card(c,"","","flip",i)).join("")}</div><p style="text-align:center;margin:20px 0"><span class="stamp">${w?"Case closed":"Unsolved"}</span></p><div class="stack">${isHost()?`<button class="go" data-a="again">Play again</button>`:`<p>The host can start another round.</p>`}${left?"":`<button class="ghost" data-a="replay">See the ending again</button>`}<button class="ghost" data-a="leave">Leave</button></div><p></p>`,1);return}
  const mine=V.turn===ME&&!/answer|reveal/.test(V.step),me=pl(ME),t=pl(V.turn);
- const status=V.step==="reveal"?(V.c.from===ME?"Your turn to show a card":`Waiting for ${esc(pl(V.c.from).name)} to show ${V.c.by===ME?"you":esc(pl(V.c.by).name)} a card`):V.step==="answer"?(V.q.resp===ME?"Your turn to answer":`Waiting for ${esc(pl(V.q.resp).name)} to answer ${V.q.by===ME?"you":esc(pl(V.q.by).name)}`):mine?({roll:"Your turn. Roll to move.",move:V.pass?"Rail pass: tap any carriage.":`You rolled ${V.roll}. Tap a glowing carriage.`,act:`You're in the ${CARDS["c"+me.pos].n}.`,clue:"Free clue! Pick a player, or tap any carriage to ride there.",done:V.last===ME?"Now make your accusation.":"All done? End your turn, or accuse."}[V.step]):`${esc(t.name)}'s turn`;
+ const status=V.step==="reveal"?(V.c.from===ME?"Your turn to show a card":`Waiting for ${esc(pl(V.c.from).name)} to show ${V.c.by===ME?"you":esc(pl(V.c.by).name)} a card`):V.step==="answer"?(V.q.resp===ME?"Your turn to answer":`Waiting for ${esc(pl(V.q.resp).name)} to answer ${V.q.by===ME?"you":esc(pl(V.q.by).name)}`):mine?({roll:"Your turn. Roll to move.",move:V.pass?"Rail pass: tap any carriage.":`You rolled ${V.roll}. Tap a glowing carriage.`,act:V.both===2?"Double action: ask and search here.":V.both===1?`Now ${V.lastQ===me.pos?"search":"ask"} here as well.`:`You're in the ${CARDS["c"+me.pos].n}.`,clue:"Free clue! Pick a player, or tap any carriage to ride there.",done:V.last===ME?"Now make your accusation.":V.again===ME?"End your turn to roll again, or accuse.":"All done? End your turn, or accuse."}[V.step]):`${esc(t.name)}'s turn`;
  let body="";
  if(tab==="train")body=`<div class="train${mine&&/move|clue/.test(V.step)?" pick":""}">`+CAR.map((c,i)=>{const can=mine&&(V.step==="clue"&&i!==me.pos||V.step==="move"&&(V.pass||Math.abs(i-me.pos)<=V.roll)),s=V.searched.includes(i);return`<button class="car${can?" can":""}${i===me.pos?" here":""}" ${can?`data-mv="${i}"`:"tabindex=-1"}>${pic(c[0])}<span class="nm">${esc(c[2])}<small>${s?"searched":c[3]}</small></span><span class="toks">${V.players.filter(p=>p.pos===i).map(tok).join("")}</span></button>`}).join("")+`<div class="pass"><i></i></div></div>`;
  if(tab==="notes")body=[["Who",WHO],["How",HOW],["Where",CAR]].map(([h,L])=>`<h2 style="margin:14px 0 6px">${h}</h2>`+L.map(c=>{const m=mark(c[0]),w=why(c[0]);return`<button class="nr${m[0]==="no"?" gone":""}" ${w?"":`data-mark="${c[0]}"`}>${mini(c[0])}<span class="t"><span>${esc(c[2])}</span>${w?` <small>${esc(w)}</small>`:""}</span><span class="mk ${m[0]}">${m[1]==="Mine"||m[1]==="Out"?"✕":m[1]}</span></button>`}).join("")).join("");
@@ -683,8 +710,8 @@ function botMove(){if(!S||!bots||S.phase!=="play"||!sheet.hidden&&S.players[S.tu
  else if(S.step==="act")a=p.lastQ===p.pos||!S.searched.includes(p.pos)&&R(3)===0?(S.searched.includes(p.pos)?{t:"end"}:{t:"search"}):{t:"ask",who:WHO[R(7)][0],how:HOW[R(7)][0]};
  else a={t:"end"};
  // robots accuse once they know the answer, and take a guess on a last chance
- if(S.step==="roll"||S.step==="done"){const L=[WHO,HOW,CAR].map(l=>l.map(c=>c[0]).filter(c=>!p.hand.includes(c)&&!S.pub.includes(c)&&!p.seen[c]));
-  if(L.every(l=>l.length===1)||S.last===id&&S.step==="done"){const[who,how,where]=L.map(l=>l[R(l.length)]);a={t:"accuse",who,how,where}}}
+ if(S.step==="roll"||S.step==="done"||a.t==="end"){const L=[WHO,HOW,CAR].map(l=>l.map(c=>c[0]).filter(c=>!p.hand.includes(c)&&!S.pub.includes(c)&&!p.seen[c]));
+  if(L.every(l=>l.length===1)||S.last===id&&S.step!=="roll"){const[who,how,where]=L.map(l=>l[R(l.length)]);a={t:"accuse",who,how,where}}}
  const e=Engine.act(S,id,a);if(e)Engine.act(S,id,{t:"end"});push()}
 document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b||b.disabled)return;const d=b.dataset;
  if(d.tab){tab=d.tab;draw();if(tab==="cards")$("main").classList.add("deal");scrollTo(0,0)}
