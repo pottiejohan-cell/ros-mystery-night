@@ -99,6 +99,7 @@ main{flex:1;padding-bottom:14px}
 .foot{position:sticky;bottom:-16px;margin:0 -16px -16px;padding:12px 16px;background:var(--bg)}.foot button{width:100%}
 .who{display:flex;align-items:center;gap:12px;text-align:left;width:100%}.who small{margin-left:auto;font-weight:500;color:var(--dim)}
 .card:disabled{opacity:.45}
+.pl .cut{margin-left:auto;min-height:44px;padding:6px 14px}.robo{border-top:1px solid #ffffff1f;margin-top:10px;padding-top:14px}.robo .row button{padding-left:6px;padding-right:6px}.robo [aria-pressed=true]{background:#f3e3bd;border-color:#f3e3bd;color:#1b0f22}
 /* the two endings. The stage is 6.5 m tall: --m is one metre at the side of the coach */
 #end{position:fixed;inset:0;z-index:8;background:#05100f;overflow:hidden;--m:calc(100vh/6.5);--m:calc(100dvh/6.5)}
 .stage{position:absolute;inset:0 0 0 50%;height:100%;width:min(100vw,62vh);width:min(100vw,62dvh);transform:translateX(-50%);overflow:hidden}
@@ -223,17 +224,51 @@ const Engine={
   name=String(name||"").replace(/\s+/g," ").trim().slice(0,14)||"Detective";
   let p=S.players.find(p=>p.pid===pid);
   if(p){if(S.phase==="lobby"&&p.name!==name){p.name=name;S.rev++}return true}
-  if(S.phase!=="lobby"||S.players.length>=MAXP)return false;
+  if(S.phase!=="lobby")return false;
+  // a robot gives up its place, or its name, to a real player
+  if(S.players.length>=MAXP){const b=S.players.filter(p=>p.bot).pop();if(!b)return false;this.dropBot(S,b.pid)}
+  const same=S.players.find(q=>q.bot&&q.name.toLowerCase()===name.toLowerCase());if(same)same.name=this.botName(S,name);
   let base=name,k=2;while(S.players.some(q=>q.name.toLowerCase()===name.toLowerCase()))name=base.slice(0,12)+" "+k++;
-  const used=S.players.map(p=>p.col);let col=0;while(used.includes(col))col++;
-  S.players.push({pid,pub,name,col});S.rev++;return true},
+  this.seat(S,{pid,pub,name});return true},
+ seat(S,p){const used=S.players.map(p=>p.col);let col=0;while(used.includes(col))col++;S.players.push({...p,col});S.rev++},
+ // robots: ordinary players whose moves are made by the host's phone. Their memory travels with the game.
+ botName(S,not){return["Ada","Ben","Cy","Dee","Eli","Flo","Gus"].find(n=>n.toLowerCase()!==String(not||"").toLowerCase()&&!S.players.some(p=>p.name.toLowerCase()===n.toLowerCase()))||"Robot"},
+ addBot(S){if(S.phase!=="lobby"||S.players.length>=MAXP)return false;let k=1;while(S.players.some(p=>p.pid==="bot"+k))k++;this.seat(S,{pid:"bot"+k,pub:"",name:this.botName(S),bot:1});return true},
+ dropBot(S,pid){const i=S.players.findIndex(p=>p.pid===pid&&p.bot);if(S.phase!=="lobby"||i<0)return false;S.players.splice(i,1);S.rev++;return true},
+ // What a robot may use: its own hand, cards cleared for all, cards shown to it, and silence after its own question.
+ think(S,p){
+  const level=S.level||"normal",sure=p.mem||{},R=n=>this.rnd(n),one=a=>a[R(a.length)],any=L=>one(L)[0];
+  const left=[WHO,HOW,CAR].map((l,i)=>{const o=l.map(c=>c[0]).filter(c=>!p.hand.includes(c)&&!S.pub.includes(c)&&!p.seen[c]);return level!=="easy"&&o.includes(sure[i])?[sure[i]]:o});
+  const[who,how,where]=left,last=S.last===p.pid,known=left.every(l=>l.length===1),guess=()=>({t:"accuse",who:one(who),how:one(how),where:one(where)});
+  if(S.step==="answer")return{t:"show",card:one([S.q.who,S.q.how,S.q.where].filter(c=>p.hand.includes(c)))};
+  if(S.step==="reveal")return{t:"show",card:one(this.showable(S))};
+  if(S.step==="roll")return known?guess():{t:"roll"};
+  if(S.step==="done")return known||last?guess():{t:"end"};
+  if(S.step==="clue"){const o=S.players.filter(q=>q!==p&&q.hand.some(c=>!p.seen[c]));return{t:"clue",from:one(o.length?o:S.players.filter(q=>q!==p)).pid}}
+  if(S.step==="move"){const o=[...Array(8).keys()].filter(i=>i!==p.pos&&(p.pass||Math.abs(i-p.pos)<=S.roll)),g=level==="easy"?[]:o.filter(i=>where.includes("c"+i));return{t:"move",to:one(g.length?g:o)}}
+  // a tip-off or a first answer can settle the case before the turn is over
+  if(known)return guess();
+  if(p.lastQ===p.pos)return S.searched.includes(p.pos)?last?guess():{t:"end"}:{t:"search"};
+  if(!S.searched.includes(p.pos)&&R(level==="easy"?3:5)===0)return{t:"search"};
+  // easy robots often repeat themselves; normal ones usually ask about something new; hard ones also learn from silence
+  if(level==="easy"&&R(2))return{t:"ask",who:any(WHO),how:any(HOW)};
+  if(level==="hard"&&R(3)===0){const mine=p.hand.filter(c=>c[0]==="h");if(who.length>1&&mine.length)return{t:"ask",who:one(who),how:one(mine)}}
+  if(level==="normal"&&R(3)===0)return R(2)?{t:"ask",who:one(who),how:any(HOW)}:{t:"ask",who:any(WHO),how:one(how)};
+  return{t:"ask",who:one(who),how:one(how)}},
+ // makes the move the game is waiting for, if a robot owes it
+ botPlay(S){
+  const p=S.players.find(p=>p.pid===this.waiting(S));if(!p||!p.bot)return false;
+  const a=this.think(S,p);if(this.act(S,p.pid,a)){this.force(S);return true}
+  // nobody could answer: anything asked that the robot doesn't hold itself must be the answer
+  if(a.t==="ask"&&S.level==="hard"&&S.step!=="answer"&&p.note?.k==="none")[a.who,a.how,"c"+p.pos].forEach((c,i)=>{if(!p.hand.includes(c)&&!S.pub.includes(c)&&!p.seen[c])(p.mem=p.mem||{})[i]=c});
+  return true},
  start(S){
   if(S.players.length<2)return"Need at least 2 players";
   const w=this.shuffle(WHO.map(c=>c[0])),h=this.shuffle(HOW.map(c=>c[0])),c=this.shuffle(CAR.map(c=>c[0]));
   S.sol=[w.pop(),h.pop(),c.pop()];
   const deck=this.shuffle([...w,...h,...c]),n=S.players.length,each=Math.floor(deck.length/n);
   S.players=this.shuffle(S.players);
-  S.players.forEach(p=>{p.hand=deck.splice(0,each).sort();p.pos=this.rnd(8);p.out=false;p.seen={};p.lastQ=-1;p.pass=false;p.note=null});
+  S.players.forEach(p=>{p.hand=deck.splice(0,each).sort();p.pos=this.rnd(8);p.out=false;p.seen={};p.lastQ=-1;p.pass=false;p.note=null;p.mem=null});
   S.pub=deck.sort();S.turn=0;S.step="roll";S.roll=0;S.q=null;S.searched=[];S.log=[];S.winner=null;S.winName=S.why=S.c=S.dice=S.last=S.again=null;S.both=0;S.gid++;S.phase="play";S.noteId=0;
   this.log(S,"The diamond is gone. Nobody leaves the train.");
   if(S.pub.length)this.log(S,"Already cleared: "+S.pub.map(x=>CARDS[x].n).join(", ")+".");
@@ -379,8 +414,8 @@ const Engine={
   this.log(S,S.players[S.turn].name+"'s turn was skipped.");S.again=null;this.next(S);S.rev++},
  waiting(S){return S.phase!=="play"?null:S.step==="answer"?S.q.resp:S.step==="reveal"?S.c.from:S.players[S.turn].pid},
  view(S,pid,online){
-  const me=S.players.find(p=>p.pid===pid),v={code:S.code,gid:S.gid,rev:S.rev,phase:S.phase,me:pid,host:S.host,log:S.log.slice(-40),
-   players:S.players.map(p=>({pid:p.pid,name:p.name,col:p.col,pos:p.pos,out:!!p.out,n:p.hand?p.hand.length:0,on:online?online(p.pid):true}))};
+  const me=S.players.find(p=>p.pid===pid),v={code:S.code,level:S.level||"normal",gid:S.gid,rev:S.rev,phase:S.phase,me:pid,host:S.host,log:S.log.slice(-40),
+   players:S.players.map(p=>({pid:p.pid,bot:p.bot,name:p.name,col:p.col,pos:p.pos,out:!!p.out,n:p.hand?p.hand.length:0,on:online?online(p.pid):true}))};
   if(S.phase!=="lobby"){Object.assign(v,{turn:(S.players[S.turn]||{}).pid,dice:S.dice,last:S.last,step:S.step,both:S.both,again:S.again,roll:S.roll,searched:S.searched,pub:S.pub,waiting:this.waiting(S)});
    if(me)Object.assign(v,{hand:me.hand,seen:me.seen,pass:me.pass,lastQ:me.lastQ,note:me.note});
    if(S.q){v.q={by:S.q.by,who:S.q.who,how:S.q.how,where:S.q.where,resp:S.q.resp}}
@@ -522,7 +557,7 @@ function connect(){startAt=Date.now();nets.forEach(c=>c.end(true));nets=BROKERS.
  clearInterval(timer);timer=setInterval(tick,3000);
  try{navigator.wakeLock?.request("screen").then(w=>wake=w,()=>{})}catch{}}
 function hello(){pub("h",{pub:PUB,hi:1});if(!V&&Date.now()-askedAt>5000)nets.forEach(c=>c.connected&&c.publish(old_("h"),JSON.stringify({pub:PUB,hi:1})))}
-const ask=()=>hostPub?pub("h",{pub:PUB,b:seal({t:"ping",rev:V?V.rev:0,name},hostPub)}):hello();
+const ask=()=>hostPub?pub("h",{pub:PUB,b:seal({t:"ping",r:1,rev:V?V.rev:0,name},hostPub)}):hello();
 /* A phone that slept or changed networks can hold connections that look open but are dead.
    Each quiet connection sends itself a note; no echo means it is replaced. */
 const poke=c=>{if(c.connected&&!c.probe){c.probe=Date.now();c.publish(top_("p/"+ME),'{"e":1}')}};
@@ -540,8 +575,8 @@ let beac=null,oldHost=false;
 const sign=m=>nets.forEach(c=>c.connected&&c.publish(top_("s"),m,{retain:true}));
 const beacon=()=>{if(isHost()&&!bots)sign(JSON.stringify({n:Date.now(),away:+document.hidden}))};
 function onBeacon(m){if(isHost()||typeof m.n!=="number"||beac&&m.n<=beac.n)return;beac=m;if(!m.away)ask();draw()}
-function onOld(m){if(!isHost()){if(m.pub&&!V){oldHost=true;draw()}return}
- if(typeof m.pub!=="string"||m.pub.length!==64)return;const o=m.hi?{pub:PUB}:{b:seal({err:"This game needs the newest version. Reload the page, or install the newest app, then join again."},m.pub)};
+function onOld(m){if(!isHost()){if(m.pub&&!m.now&&!V){oldHost=true;draw()}return}
+ if(typeof m.pub!=="string"||m.pub.length!==64)return;const o=m.hi?{pub:PUB,now:1}:{b:seal({err:"This game needs the newest version. Reload the page, or install the newest app, then join again."},m.pub)};
  nets.forEach(c=>c.connected&&c.publish(old_("p/"+m.pub.slice(0,16)),JSON.stringify(o)))}
 const awayMsg=()=>beac?.away?"The host's phone is showing something else, or its screen is off. The game carries on as soon as they open it again.":"";
 function findMsg(){
@@ -553,7 +588,7 @@ let lastOn="";
 function tick(){
  const gap=Date.now()-lastTick;lastTick=Date.now();if(gap>15000&&!document.hidden&&startAt<Date.now()-15000){hidAt=Date.now()-gap;wakeUp()}else health();
  if(leaving)return;if(tookTill>Date.now())took();
- if(isHost()){const o=S.players.map(p=>+on(p.pid)).join("");if(o!==lastOn){lastOn=o;push()}else if(!netUp())draw()}
+ if(isHost()){if(handing)return;const o=S.players.map(p=>+on(p.pid)).join("");if(o!==lastOn){lastOn=o;push()}else if(!netUp())draw()}
  else if(code){ask();draw()}}
 /* leaving for good. A guest tells the host; a host passes the whole game to another phone first. */
 let leaving=null,handing=null,prevHost=null,tookTill=0;const gone={};
@@ -566,24 +601,26 @@ function quit(){
  const go=()=>{if(leaving!==L)return clearInterval(L.t);
   if(L.n++>5){clearInterval(L.t);return show(`<h2>The host isn't answering</h2><p>Your cards can't be shared out until the host's phone hears that you've left.</p><div class="row"><button class="ghost" data-a="stay">Stay</button><button class="ghost" data-a="gone">Leave anyway</button></div><p></p><button class="go" style="width:100%" data-a="leave">Try again</button>`)}
   pub("h",{pub:PUB,b:seal({t:"leave"},hostPub)})};go();L.t=setInterval(go,1200)}
-const heir=()=>S&&S.players.filter(p=>p.pid!==ME&&on(p.pid)).sort((a,b)=>(seenOn[b.pid]||0)-(seenOn[a.pid]||0))[0];
+const heir=()=>S&&S.players.filter(p=>p.pid!==ME&&!p.bot&&on(p.pid)).sort((a,b)=>(S.players.some(p=>p.bot)?(knows[b.pid]||0)-(knows[a.pid]||0):0)||(seenOn[b.pid]||0)-(seenOn[a.pid]||0))[0];
 function handOver(){const p=heir();if(!p)return leave();
- const T=JSON.parse(JSON.stringify(S));Engine.leave(T,ME);T.host=p.pid;const H=handing={pid:p.pid,pub:p.pub,n:0};
+ const T=JSON.parse(JSON.stringify(S));Engine.leave(T,ME);if(!knows[p.pid])T.players.filter(q=>q.bot).forEach(q=>Engine.leave(T,q.pid));T.host=p.pid;const H=handing={pid:p.pid,pub:p.pub,n:0};
  wait("Handing over…",`Passing the game to ${esc(p.name)}'s phone. Keep this open for a moment.`);
  const go=()=>{if(handing!==H)return clearInterval(H.t);
   if(H.n++>6){clearInterval(H.t);H.failed=true;return show(`<h2>${esc(p.name)}'s phone didn't answer</h2><p>You're still the host. You can keep playing, try again, or end the game for everyone.</p><div class="row"><button class="ghost" data-a="stay">Keep playing</button><button class="ghost" data-a="gone">End the game</button></div><p></p><button class="go" style="width:100%" data-a="leave">Try again</button>`)}
   to(p.pid,p.pub,{take:T})};go();H.t=setInterval(go,1400)}
-function handed(){clearInterval(handing.t);const P=S.players.filter(p=>p.pid!==ME&&p.pid!==handing.pid),n=handing.pub;const tell=()=>P.forEach(p=>to(p.pid,p.pub,{moved:n}));
+function handed(){clearInterval(handing.t);const P=S.players.filter(p=>p.pid!==ME&&!p.bot&&p.pid!==handing.pid),n=handing.pub;const tell=()=>P.forEach(p=>to(p.pid,p.pub,{moved:n}));
  S.players=[];tell();setTimeout(tell,500);setTimeout(()=>{tell();handing=null;leave(true)},1000)}
 function takeOver(T){prevHost=hostPub;hostPub=null;leaving=null;S=T;S.host=ME;S.players.forEach(p=>seenOn[p.pid]=Date.now());
  nets.forEach(c=>c.connected&&c.subscribe([top_("h"),old_("h")]));beacon();tookTill=Date.now()+20000;took();push();toast("You're the host now. Keep this phone unlocked with the game open.")}
-const on=pid=>pid===ME||!!bots||Date.now()-(seenOn[pid]||0)<13000;
+// phones that can run robots after a handover; older pages can't, so robots leave the game before it goes to one
+const knows={};
+const on=pid=>pid===ME||!!bots||pid.startsWith("bot")||Date.now()-(seenOn[pid]||0)<13000;
 function onMsg(m){
  lastNet=Date.now();
  if(isHost()){
   if(prevHost&&!m.pub&&m.b){const o=open(m.b,prevHost);if(!o)return;if(o.take)took();
    // the old host stayed after all: go back to being a guest
-   else if(o.back&&tookTill>Date.now()){hostPub=prevHost;prevHost=null;tookTill=0;S=null;LS.s("host",null);V=null;pub("h",{pub:PUB,b:seal({t:"join",name,rev:0},hostPub)});draw()}
+   else if(o.back&&tookTill>Date.now()){hostPub=prevHost;prevHost=null;tookTill=0;S=null;LS.s("host",null);V=null;pub("h",{pub:PUB,b:seal({t:"join",r:1,name,rev:0},hostPub)});draw()}
    return}
   if(typeof m.pub!=="string"||m.pub.length!==64)return;const pid=m.pub.slice(0,16);if(pid===ME)return;
   if(handing&&!handing.failed){const a=!m.hi&&open(m.b,m.pub);if(a&&a.t==="took"&&pid===handing.pid&&S.players.length)handed();return}
@@ -594,7 +631,7 @@ function onMsg(m){
   if(a.t==="leave"){gone[pid]=Date.now();to(pid,m.pub,{left:1});if(Engine.leave(S,pid))push();return}
   if(gone[pid]&&Date.now()-gone[pid]<(a.t==="join"?1500:15000)&&!S.players.some(p=>p.pid===pid))return;
   seenOn[pid]=Date.now();
-  if(a.t==="join"||a.t==="ping"){
+  if(a.t==="join"||a.t==="ping"){if(a.r)knows[pid]=1;
    const known=S.players.some(p=>p.pid===pid),r=S.rev;
    if(!known&&!Engine.join(S,pid,a.name,m.pub))return to(pid,m.pub,{err:S.phase==="lobby"?"This train is full (6 players).":"That game has already left the station. Ask the host to start a new one."});
    if(S.rev!==r)return push();
@@ -602,21 +639,21 @@ function onMsg(m){
   if(a.rev!==S.rev)return to(pid,m.pub,{v:Engine.view(S,pid,on)});
   const e=Engine.act(S,pid,a);if(e)to(pid,m.pub,{msg:e,v:Engine.view(S,pid,on)});else push();
  }else{
-  if(typeof m.pub==="string"&&!m.b){if(hostPub!==m.pub){hostPub=m.pub;pub("h",{pub:PUB,b:seal({t:"join",name,rev:0},hostPub)})}return}
+  if(typeof m.pub==="string"&&!m.b){if(hostPub!==m.pub){hostPub=m.pub;pub("h",{pub:PUB,b:seal({t:"join",r:1,name,rev:0},hostPub)})}return}
   const o=hostPub&&open(m.b,hostPub);if(!o)return;lastPong=Date.now();
   if(leaving){if(o.left){clearInterval(leaving.t);leave(true)}return}
   if(o.take)return takeOver(o.take);
-  if(o.moved){if(hostPub!==o.moved){hostPub=o.moved;pub("h",{pub:PUB,b:seal({t:"join",name,rev:0},hostPub)})}return}
+  if(o.moved){if(hostPub!==o.moved){hostPub=o.moved;pub("h",{pub:PUB,b:seal({t:"join",r:1,name,rev:0},hostPub)})}return}
   if(o.err){err=o.err;leave(true);return}
   if(o.msg)toast(o.msg);if(o.v&&(!V||o.v.rev>=V.rev||o.v.host!==V.host))setV(o.v)}}
 const to=(pid,p,o)=>pub("p/"+pid,{b:seal(o,p)});
-function push(){if(bots)return setV(Engine.view(S,ME,on));LS.s("host",S);S.players.forEach(p=>{if(p.pid!==ME)to(p.pid,p.pub,{v:Engine.view(S,p.pid,on)})});setV(Engine.view(S,ME,on))}
+function push(){if(bots)return setV(Engine.view(S,ME,on));LS.s("host",S);S.players.forEach(p=>{if(p.pid!==ME&&!p.bot)to(p.pid,p.pub,{v:Engine.view(S,p.pid,on)})});setV(Engine.view(S,ME,on))}
 // a card this phone owes someone right now
 function due(v){if(v.phase!=="play"||v.waiting!==ME)return false;if(v.step==="answer"){answerSheet();return true}if(v.step==="reveal"){revealSheet();return true}return false}
 function setV(v){
  const old=V;V=v;sentAt=0;
  if(old&&(v.gid!==old.gid||v.phase!==old.phase)){close();endClose();if(v.phase==="play")tab="train"}
- if(old&&old.step!==v.step)close();
+ if(old&&old.step!==v.step&&!sheet.dataset.keep)close();
  LS.s("in",{code:v.code,host:isHost()});if(!bots)tabLive(v.code);
  if(v.note&&v.note.id>Math.max(noteSeen,LS.g("n"+v.code+v.gid)||0)){noteSeen=v.note.id;LS.s("n"+v.code+v.gid,noteSeen);const hold=!old?0:v.note.perk?1850:/tip|pass|dud/.test(v.note.k)?2100:v.note.k==="wrong"?1300:0;hold?noteWait=setTimeout(()=>V&&V.gid===v.gid&&V.phase==="play"?showNote(v.note):0,hold):v.phase==="play"?showNote(v.note):0}
  else if(!due(v)&&v.step==="clue"&&v.turn===ME&&old&&old.step!=="clue")noteWait=setTimeout(()=>V&&V.step==="clue"&&V.turn===ME&&sheet.hidden?clueSheet():0,old.dice?.id!==v.dice?.id?2000:0);
@@ -630,7 +667,7 @@ function leave(q){
  if(isHost()&&!bots&&S.players.length)sign("");tabLive(null);beac=null;oldHost=false;
  const n=nets;setTimeout(()=>n.forEach(c=>c.end(true)),400);nets=[];clearInterval(timer);clearInterval(botT);bots=null;if(isHost())LS.s("host",null);S=V=null;endClose();code=null;hostPub=prevHost=null;clearInterval(leaving?.t);clearInterval(handing?.t);leaving=handing=null;tookTill=0;noteSeen=0;LS.s("in",null);close();history.replaceState(null,"",location.href.split("#")[0]);draw()}
 const readName=()=>{name=($("#nm").value||"").trim();if(!name){toast("Type your name first");$("#nm").focus();return false}LS.s("name",name);return true};
-function hostNew(){if(!readName())return;const A="ABCDEFGHJKMNPQRSTVWXYZ";code="";for(let i=0;i<5;i++)code+=A[Engine.rnd(A.length)];S=Engine.create(code);S.host=ME;Engine.join(S,ME,name,PUB);connect();push()}
+function hostNew(){if(!readName())return;const A="ABCDEFGHJKMNPQRSTVWXYZ";code="";for(let i=0;i<5;i++)code+=A[Engine.rnd(A.length)];S=Engine.create(code);S.host=ME;S.level=LS.g("smart")||"normal";Engine.join(S,ME,name,PUB);connect();push()}
 function joinGo(c){code=c;V=null;hostPub=null;err="";beac=null;oldHost=false;lastPong=askedAt=Date.now();connect();draw()}
 /* ---------- pictures ---------- */
 const URLS={};function url(k){if(!URLS[k]){const s=ART[k],i=s.indexOf(","),b=atob(s.slice(i+1)),u=new Uint8Array(b.length);for(let n=0;n<b.length;n++)u[n]=b.charCodeAt(n);URLS[k]=URL.createObjectURL(new Blob([u],{type:s.slice(5,s.indexOf(";"))}))}return URLS[k]}
@@ -680,7 +717,8 @@ function effects(old,v){if(!old||old.code!==v.code)return;
  const finale=v.last&&!old.last;if(finale)setTimeout(()=>{if(V&&V.phase==="play"&&V.last)banner(V.last===ME?"Your last chance":"One last chance",V.last===ME?"Solve it this turn, or the thief gets away":pl(V.last).name+" has one turn to solve it")},rolled?1900:1500);
  else if(v.turn===ME&&old.turn!==ME)setTimeout(()=>{if(V&&V.phase==="play"&&V.turn===ME&&V.step==="roll")banner("Your turn","Roll to move")},v.searched.length>old.searched.length?2200:rolled?1900:300)}
 function toast(t){const e=$("#toast");e.textContent=t;e.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>e.hidden=true,2800)}
-function show(h){const was=sheet.hidden;box.innerHTML=h;sheet.hidden=false;sheet.classList.toggle("up",was);box.scrollTop=0}
+// keep: something to read, which stays open while others play
+function show(h,keep){const was=sheet.hidden;keep?sheet.dataset.keep=1:delete sheet.dataset.keep;box.innerHTML=h;sheet.hidden=false;sheet.classList.toggle("up",was);box.scrollTop=0}
 function close(){clearTimeout(noteWait);sheet.hidden=true;box.innerHTML=""}
 const card=(id,sub,attr="",cls="",i=0)=>{const c=CARDS[id];return`<${attr?"button":"div"} class="card ${cls}" style="--i:${i}" ${attr}><span class="im">${pic(id)}</span><span class="n">${esc(c.n)}<small>${esc(sub||c.d)}</small></span></${attr?"button":"div"}>`};
 const pl=id=>V.players.find(p=>p.pid===id)||{name:"?",col:0},tok=p=>`<span class="tok${p.on?"":" off"}" data-p="${esc(p.pid)}" style="background:${COL[p.col]}" title="${esc(p.name)}">${esc([...p.name][0].toUpperCase())}</span>`;
@@ -690,9 +728,9 @@ function mark(id){if(V.hand.includes(id))return["no","Mine"];if(V.pub.includes(i
 function why(id){return V.hand.includes(id)?"in your hand":V.pub.includes(id)?"cleared at the start":V.seen[id]?"held by "+V.seen[id]:""}
 function showNote(n){
  if(n.k==="left"){const list=(t,a,f)=>a.length?`<h3 style="margin:16px 0 8px">${t}</h3><div class="cards three">${a.map((c,i)=>card(c,f,"","flip",i)).join("")}</div>`:"";
-  return show(`<h2>${esc(n.who)} has left</h2><p>${n.items.length?"Their cards were shared out equally.":"There weren't enough cards to share equally, so everyone gets to see them."}${n.none?" Nobody else could answer your question.":""}</p>${list("Now in your hand",n.items.map(x=>x.card))}${list("Cleared for everyone",n.pub)}<p></p><button class="go" style="width:100%" data-a="close">Got it</button>`)}
+  return show(`<h2>${esc(n.who)} has left</h2><p>${n.items.length?"Their cards were shared out equally.":"There weren't enough cards to share equally, so everyone gets to see them."}${n.none?" Nobody else could answer your question.":""}</p>${list("Now in your hand",n.items.map(x=>x.card))}${list("Cleared for everyone",n.pub)}<p></p><button class="go" style="width:100%" data-a="close">Got it</button>`,1)}
  const T={shown:["Between you and them","Only you can see this. It's marked off in your notebook."],tip:["A tip-off!",(n.perk?"Your perk is a secret look at another player's card.":"Found under a seat cushion.")+" Only you can see this."],pass:["A rail pass!","Next time you move, you can go to any carriage. It keeps until you need it."],dud:["One stale sandwich","No clues here. Someone will be hungry, though."],none:["Silence…","Nobody could show you a card. If none of the three is yours or already cleared, you've cracked it."],clue:["Your free clue","Only you can see this. It's marked off in your notebook. You can still ask or search where you are."],wrong:["Wrong accusation","You're off the case, but you still have to answer questions."]}[n.k];
- show(`<h2>${T[0]}</h2><p>${T[1]}</p>${n.items?`<div class="cards ${n.items.length===1?"one":""}">${n.items.map((c,i)=>card(c.card,"from "+c.from,"","flip",i)).join("")}</div>`:""}<p></p><button class="go" style="width:100%" data-a="close">Got it</button>`)}
+ show(`<h2>${T[0]}</h2><p>${T[1]}</p>${n.items?`<div class="cards ${n.items.length===1?"one":""}">${n.items.map((c,i)=>card(c.card,"from "+c.from,"","flip",i)).join("")}</div>`:""}<p></p><button class="go" style="width:100%" data-a="close">Got it</button>`,1)}
 function answerSheet(){const q=V.q;show(`<h2>${esc(pl(q.by).name)} is asking you</h2><p>Was it <b>${CARDS[q.who].n}</b>, with the <b>${CARDS[q.how].n.toLowerCase()}</b>, hidden in the <b>${CARDS[q.where].n}</b>? Tap one card to show them in secret.</p><div class="cards ${[q.who,q.how,q.where].filter(c=>V.hand.includes(c)).length===3?"three":""}">${[q.who,q.how,q.where].filter(c=>V.hand.includes(c)).map(c=>card(c,"Show this",`data-show="${c}"`)).join("")}</div>`)}
 function revealSheet(){show(`<h2>${esc(pl(V.c.by).name)} rolled a free clue</h2><p>Choose one of your cards to show them in secret.${V.can.length<V.hand.length?" They've already seen the faded ones.":""}</p><div class="cards three">${V.hand.map(c=>card(c,V.can.includes(c)?"Show this":"Already seen",V.can.includes(c)?`data-show="${c}"`:"disabled")).join("")}</div>`)}
 function clueSheet(){show(`<h2>A free clue!</h2><p>Pick a player. They choose one of their cards to show you in secret. Or skip the clue and ride to any carriage.</p><div class="stack">${V.players.filter(p=>p.pid!==ME).map(p=>`<button class="who" data-clue="${esc(p.pid)}">${tok(p).replace(/ data-p="[^"]*"/,"")}<span>${esc(p.name)}</span><small>${p.n} card${p.n===1?"":"s"}${p.on?"":", offline"}</small></button>`).join("")}</div><p></p><div class="row"><button class="ghost" data-a="close">Notebook first</button><button class="go" data-a="ride">Ride instead</button></div>`)}
@@ -708,30 +746,40 @@ function home(){const h=(location.hash.slice(1).match(/^[A-Za-z]{5}$/)||[""])[0]
  <label for="cd">Game code</label><div class="row"><input id="cd" maxlength="5" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="5 letters" value="${esc(h||cd0)}"><button class="go" data-a="join" style="flex:0 0 110px">Join</button></div>
  <p class="dim" style="text-align:center;margin:16px 0 8px">or</p><div class="stack">${window.KC_DEMO?`<button class="go" data-a="demo">Try it with 3 robot players</button><div class="row"><button class="ghost" data-a="seewin">Watch: solved</button><button class="ghost" data-a="seelose">Watch: thief escapes</button></div>`:""}<button class="ghost" data-a="host">Host a new game</button><div class="row"><button class="ghost" data-a="story">The story</button><button class="ghost" data-a="rules">How to play</button></div></div><p></p>`;place()}
 let cd0="";
-function rules(){show(`<h2>How to play</h2><p>There are 7 passengers, 7 tricks and 8 carriages. One of each is the answer. All the other cards are dealt out, so any card you hold or see is <b>not</b> the answer.</p><p><b>On your turn</b></p><ol><li>Roll the dice:<br><b>1 to 4</b> Tap a glowing carriage to move.<br><b>Free clue</b> Stay where you are and pick a player, who shows you one of their cards in secret. Or ride to any carriage instead.<br><b>Perk</b> Stay where you are and get one at random: a secret look at another player's card, a rail pass for a later turn, a double action (ask and search this turn) or an extra turn.</li><li>Then do one thing where you are:<br><b>Ask</b> about a passenger and a trick in that carriage. The next player who holds one of the three must secretly show you a card. With 4 or more players, two people answer.<br><b>Search</b> the carriage, once per game each. You may find a tip-off, a rail pass or nothing.</li><li>End your turn, or accuse.</li></ol><p><b>Accuse</b> on your turn when you're sure. All three right wins. Any part wrong and you're out, but you still answer questions. The last detective left gets one final turn. If they don't solve it, the thief gets away.</p><p><b>Leaving:</b> tap Cards, then Leave. That player's cards are shared out equally, and any left over are shown to everyone.</p><p>You can't ask twice in a row from the same carriage. Your notebook marks off cards you've seen; tap any other line to add your own ✕, ? or ✓.</p><p>The host's phone runs the game, so keep it unlocked with the game open. If the host leaves, another phone takes over.</p><button class="go" style="width:100%" data-a="close">Got it</button>`)}
-function story(){LS.s("told",1);show(`<h2>The story</h2>${STORY.open.map(p=>`<p>${p}</p>`).join("")}<h3 style="margin:20px 0 4px">The suspects</h3>${WHO.map(c=>`<div class="sus">${mini(c[0])}<div><b>${esc(c[2])}</b>, ${esc(c[3])}<br>${esc(MOTIVE[c[0]])}</div></div>`).join("")}<p class="dim">Everyone has a motive, but the thief changes every game. Don't take these as clues.</p><div class="foot"><button class="go" data-a="close">Got it</button></div>`)}
+function rules(){show(`<h2>How to play</h2><p>There are 7 passengers, 7 tricks and 8 carriages. One of each is the answer. All the other cards are dealt out, so any card you hold or see is <b>not</b> the answer.</p><p><b>On your turn</b></p><ol><li>Roll the dice:<br><b>1 to 4</b> Tap a glowing carriage to move.<br><b>Free clue</b> Stay where you are and pick a player, who shows you one of their cards in secret. Or ride to any carriage instead.<br><b>Perk</b> Stay where you are and get one at random: a secret look at another player's card, a rail pass for a later turn, a double action (ask and search this turn) or an extra turn.</li><li>Then do one thing where you are:<br><b>Ask</b> about a passenger and a trick in that carriage. The next player who holds one of the three must secretly show you a card. With 4 or more players, two people answer.<br><b>Search</b> the carriage, once per game each. You may find a tip-off, a rail pass or nothing.</li><li>End your turn, or accuse.</li></ol><p><b>Accuse</b> on your turn when you're sure. All three right wins. Any part wrong and you're out, but you still answer questions. The last detective left gets one final turn. If they don't solve it, the thief gets away.</p><p><b>Leaving:</b> tap Cards, then Leave. That player's cards are shared out equally, and any left over are shown to everyone.</p><p>You can't ask twice in a row from the same carriage. Your notebook marks off cards you've seen; tap any other line to add your own ✕, ? or ✓.</p><p>The host's phone runs the game, so keep it unlocked with the game open. If the host leaves, another phone takes over.</p><p><b>Robots:</b> before the game starts, the host can fill empty places with robot players. They follow the same rules and only know what a player in their seat would know.</p><button class="go" style="width:100%" data-a="close">Got it</button>`,1)}
+function story(){LS.s("told",1);show(`<h2>The story</h2>${STORY.open.map(p=>`<p>${p}</p>`).join("")}<h3 style="margin:20px 0 4px">The suspects</h3>${WHO.map(c=>`<div class="sus">${mini(c[0])}<div><b>${esc(c[2])}</b>, ${esc(c[3])}<br>${esc(MOTIVE[c[0]])}</div></div>`).join("")}<p class="dim">Everyone has a motive, but the thief changes every game. Don't take these as clues.</p><div class="foot"><button class="go" data-a="close">Got it</button></div>`,1)}
 function draw(){
  if(!code){if(!$("#nm"))home();return}
  if(!V){put(`${SCENE}<h2 class="title" style="margin-top:-30px">${netUp()?"Looking for game "+esc(code)+"…":"Connecting…"}</h2><p>${!netUp()?netMsg():findMsg()}</p><button class="ghost" data-a="leave">Cancel</button>`);return}
  const lost=!netUp()?netMsg()+(isHost()&&Date.now()-startAt>12000?" Nobody can join or play until this phone is back online.":""):!isHost()&&Date.now()-lastPong>14000?awayMsg()||"Waiting for the host's phone. Ask them to open the game.":"";
  const bar=lost?`<div class="turn"><div>${lost}</div></div>`:"";
  if(V.phase==="lobby"){const link=/^https?:/.test(location.protocol)?location.href.split("#")[0]+"#"+V.code:"";
-  put(`${SCENE}<div class="top title" style="margin:-78px 0 44px"><h2 style="font-size:34px">Boarding</h2><button class="ghost" data-a="leave">Leave</button></div>${bar?`<div style="margin-bottom:44px">${bar}</div>`:""}<div class="ticket"><div style="text-align:center">Game code</div><div class="code">${esc(V.code)}</div><p class="dim sm" style="text-align:center;margin:0">Everyone types this code to join.</p>${link?`<p></p><button class="go" style="width:100%" data-a="share">Share invite link</button>`:""}</div><div class="box"><b>${V.players.length} of 6 on board</b>${V.players.map(p=>`<div class="pl">${tok(p)}<span>${esc(p.name)}${p.pid===V.host?" (host)":""}${p.pid===ME?" (you)":""}</span></div>`).join("")}</div>${isHost()?`<button class="go" data-a="start" ${V.players.length<2?"disabled":""}>Start the game</button><p class="dim sm">Best with 3 to 6. Keep the game open on this screen. If you leave it to send the code, come straight back, because nobody can join while you're away.</p>`:`<p>Waiting for the host to start…</p>`}<div class="row"><button class="ghost" data-a="story">The story</button><button class="ghost" data-a="rules">How to play</button></div><p></p>`,1);return}
+  put(`${SCENE}<div class="top title" style="margin:-78px 0 44px"><h2 style="font-size:34px">Boarding</h2><button class="ghost" data-a="leave">Leave</button></div>${bar?`<div style="margin-bottom:44px">${bar}</div>`:""}<div class="ticket"><div style="text-align:center">Game code</div><div class="code">${esc(V.code)}</div><p class="dim sm" style="text-align:center;margin:0">Everyone types this code to join.</p>${link?`<p></p><button class="go" style="width:100%" data-a="share">Share invite link</button>`:""}</div><div class="box"><b>${V.players.length} of 6 on board</b>${V.players.map(p=>`<div class="pl">${tok(p)}<span>${esc(p.name)}${p.pid===V.host?" (host)":""}${p.pid===ME?" (you)":""}${p.bot?" (robot)":""}</span>${p.bot&&isHost()?`<button class="ghost sm cut" data-nobot="${esc(p.pid)}" aria-label="Remove ${esc(p.name)}">Remove</button>`:""}</div>`).join("")}${isHost()?robotBox():V.players.some(p=>p.bot)?`<p class="dim sm" style="margin:8px 0 0">Robots: ${SMART.find(x=>x[0]===V.level)?.[1]||"Normal"}</p>`:""}</div>${isHost()?`<button class="go" data-a="start" ${V.players.length<2?"disabled":""}>Start the game</button><p class="dim sm">Best with 3 to 6. Keep the game open on this screen. If you leave it to send the code, come straight back, because nobody can join while you're away.</p>`:`<p>Waiting for the host to start…</p>`}<div class="row"><button class="ghost" data-a="story">The story</button><button class="ghost" data-a="rules">How to play</button></div><p></p>`,1);return}
  if(V.phase==="over"){const w=V.winner&&{pid:V.winner,name:V.winName||pl(V.winner).name},left=V.why==="left";put(`${bar}${SCENE}<h1 class="title">${w?(w.pid===ME?"You solved it!":esc(w.name)+" wins!"):left?"Nobody wins":"It got away!"}</h1><p>${w?STORY.solved:left?"Everyone else has left the train, so the case stays open.":(V.why==="late"?"The last detective ran out of time. ":"Every detective got it wrong. ")+STORY.unsolved} Here's what happened:</p><div class="cards three">${V.sol.map((c,i)=>card(c,"","","flip",i)).join("")}</div><p style="text-align:center;margin:20px 0"><span class="stamp">${w?"Case closed":"Unsolved"}</span></p><div class="stack">${isHost()?`<button class="go" data-a="again">Play again</button>`:`<p>The host can start another round.</p>`}${left?"":`<button class="ghost" data-a="replay">See the ending again</button>`}<button class="ghost" data-a="leave">Leave</button></div><p></p>`,1);return}
  const mine=V.turn===ME&&!/answer|reveal/.test(V.step),me=pl(ME),t=pl(V.turn);
  const status=V.step==="reveal"?(V.c.from===ME?"Your turn to show a card":`Waiting for ${esc(pl(V.c.from).name)} to show ${V.c.by===ME?"you":esc(pl(V.c.by).name)} a card`):V.step==="answer"?(V.q.resp===ME?"Your turn to answer":`Waiting for ${esc(pl(V.q.resp).name)} to answer ${V.q.by===ME?"you":esc(pl(V.q.by).name)}`):mine?({roll:"Your turn. Roll to move.",move:V.pass?"Rail pass: tap any carriage.":`You rolled ${V.roll}. Tap a glowing carriage.`,act:V.both===2?"Double action: ask and search here.":V.both===1?`Now ${V.lastQ===me.pos?"search":"ask"} here as well.`:`You're in the ${CARDS["c"+me.pos].n}.`,clue:"Free clue! Pick a player, or tap any carriage to ride there.",done:V.last===ME?"Now make your accusation.":V.again===ME?"End your turn to roll again, or accuse.":"All done? End your turn, or accuse."}[V.step]):`${esc(t.name)}'s turn`;
  let body="";
  if(tab==="train")body=`<div class="train${mine&&/move|clue/.test(V.step)?" pick":""}">`+CAR.map((c,i)=>{const can=mine&&(V.step==="clue"&&i!==me.pos||V.step==="move"&&(V.pass||Math.abs(i-me.pos)<=V.roll)),s=V.searched.includes(i);return`<button class="car${can?" can":""}${i===me.pos?" here":""}" ${can?`data-mv="${i}"`:"tabindex=-1"}>${pic(c[0])}<span class="nm">${esc(c[2])}<small>${s?"searched":c[3]}</small></span><span class="toks">${V.players.filter(p=>p.pos===i).map(tok).join("")}</span></button>`}).join("")+`<div class="pass"><i></i></div></div>`;
  if(tab==="notes")body=[["Who",WHO],["How",HOW],["Where",CAR]].map(([h,L])=>`<h2 style="margin:14px 0 6px">${h}</h2>`+L.map(c=>{const m=mark(c[0]),w=why(c[0]);return`<button class="nr${m[0]==="no"?" gone":""}" ${w?"":`data-mark="${c[0]}"`}>${mini(c[0])}<span class="t"><span>${esc(c[2])}</span>${w?` <small>${esc(w)}</small>`:""}</span><span class="mk ${m[0]}">${m[1]==="Mine"||m[1]==="Out"?"✕":m[1]}</span></button>`}).join("")).join("");
- if(tab==="cards")body=`<h2 style="margin:8px 0 10px">Your cards</h2><div class="cards">${V.hand.map((c,i)=>card(c,"","","",i)).join("")}</div>${V.pub.length?`<h2 style="margin:22px 0 10px">Cleared for everyone</h2><div class="cards">${V.pub.map((c,i)=>card(c,"","","",i)).join("")}</div>`:""}<h2 style="margin:22px 0 6px">Detectives</h2>${V.players.map(p=>`<div class="pl">${tok(p)}<span>${esc(p.name)}${p.pid===ME?" (you)":""}, ${p.n} cards${p.out?", off the case":""}${p.on?"":", offline"}</span>${isHost()&&!p.on&&p.pid!==ME?`<button class="ghost sm" style="margin-left:auto;min-height:40px;padding:6px 12px" data-drop="${esc(p.pid)}">Remove</button>`:""}</div>`).join("")}<p></p><div class="row"><button class="ghost" data-a="rules">How to play</button><button class="ghost" data-a="quit">Leave</button></div>`;
+ if(tab==="cards")body=`<h2 style="margin:8px 0 10px">Your cards</h2><div class="cards">${V.hand.map((c,i)=>card(c,"","","",i)).join("")}</div>${V.pub.length?`<h2 style="margin:22px 0 10px">Cleared for everyone</h2><div class="cards">${V.pub.map((c,i)=>card(c,"","","",i)).join("")}</div>`:""}<h2 style="margin:22px 0 6px">Detectives</h2>${V.players.map(p=>`<div class="pl">${tok(p)}<span>${esc(p.name)}${p.pid===ME?" (you)":p.bot?" (robot)":""}, ${p.n} cards${p.out?", off the case":""}${p.on?"":", offline"}</span>${isHost()&&!p.on&&p.pid!==ME?`<button class="ghost sm" style="margin-left:auto;min-height:40px;padding:6px 12px" data-drop="${esc(p.pid)}">Remove</button>`:""}</div>`).join("")}<p></p><div class="row"><button class="ghost" data-a="rules">How to play</button><button class="ghost" data-a="quit">Leave</button></div>`;
  if(tab==="log")body=`<button class="ghost" style="width:100%;margin:4px 0 12px" data-a="story">The story and the suspects</button><ul class="lg">${V.log.slice().reverse().map(l=>`<li>${esc(l)}</li>`).join("")}</ul>`;
  let A="";if(mine){const acc=`<button class="ghost" data-a="accuse">Accuse</button>`;
   A=V.step==="roll"?`<div class="row"><button class="go" data-a="roll">Roll</button>${acc}</div>`:V.step==="move"?acc:V.step==="clue"?`<div class="row"><button class="go" data-a="clue">Get a free clue</button>${acc}</div>`:V.step==="act"?`<div class="row"><button class="go" data-a="ask" ${V.lastQ===me.pos?"disabled":""}>Ask</button><button class="go" data-a="search" ${V.searched.includes(me.pos)?"disabled":""}>Search</button></div><div class="row">${acc}<button class="ghost" data-a="${V.last===ME?"late":"end"}">End turn</button></div>`:V.last===ME?`<div class="row"><button class="ghost" data-a="late">End turn</button><button class="go" data-a="accuse">Accuse</button></div>`:`<div class="row"><button class="go" data-a="end">End turn</button>${acc}</div>`}
  else if(V.waiting===ME)A=`<button class="go" data-a="answer">Choose a card to show</button>`;
- else if(isHost()&&V.waiting!==ME)A=`<button class="ghost sm" data-a="force">${esc(pl(V.waiting).name)} not responding? Move on for them</button>`;
+ else if(isHost()&&V.waiting!==ME&&!pl(V.waiting).bot)A=`<button class="ghost sm" data-a="force">${esc(pl(V.waiting).name)} not responding? Move on for them</button>`;
  const last=V.log[V.log.length-1]||"";
  const html=`<div class="top"><h2>${GAME}</h2><span class="dim sm">${esc(V.code)}</span></div>${bar}<div class="turn${V.waiting===ME?" me":""}">${!/answer|reveal/.test(V.step)&&V.turn!==ME?tok(t).replace(/ data-p="[^"]*"/,""):""}<div>${status}${tab!=="log"?`<div class="sm" style="font-weight:400">${esc(last)}</div>`:""}</div>${V.step==="answer"&&V.q?`<span class="trio">${[V.q.who,V.q.how,V.q.where].map(mini).join("")}</span>`:""}</div><div class="tabs" role="tablist">${[["train","Train"],["notes","Notebook"],["cards","Cards"],["log","Story"]].map(([k,n])=>`<button role="tab" data-tab="${k}" aria-selected="${tab===k}">${n}</button>`).join("")}</div><main>${body}</main><div class="act">${A}</div>`;
  put(html)}
+/* ---------- robots in a real game: the host's phone plays them ---------- */
+const SMART=[["easy","Easy"],["normal","Normal"],["hard","Hard"]];
+const robotBox=()=>{const n=V.players.length,b=V.players.some(p=>p.bot);return`<div class="robo"><div class="row"><button class="ghost" data-a="addbot" ${n>=6?"disabled":""}>Add a robot</button><button class="ghost" data-a="fillbots" ${n>=6?"disabled":""}>Fill the train</button></div>${b?`<p class="sm" style="margin:12px 0 6px"><b>How clever are the robots?</b></p><div class="row">${SMART.map(([k,t])=>`<button class="ghost" data-smart="${k}" aria-pressed="${V.level===k}">${t}</button>`).join("")}</div>`:""}<p class="dim sm" style="margin:10px 0 0">${b?"If a friend joins when the train is full, a robot gives up its place.":"Robots can fill the empty places once your friends are on board."}</p></div>`};
+let roboRev=-1,roboAt=0,roboDice=0;
+setInterval(()=>{
+ if(!S||bots||handing||S.phase!=="play"){roboRev=-1;return}
+ const p=S.players.find(p=>p.pid===Engine.waiting(S));if(!p||!p.bot)return;
+ // long enough to follow, quicker once every real player is off the case
+ if(S.rev!==roboRev){const d=S.dice?.id!==roboDice,fast=S.players.every(q=>q.bot||q.out);roboRev=S.rev;roboDice=S.dice?.id;roboAt=Date.now()+(d?2400:/searched/.test(S.log[S.log.length-1])?2300:fast?900:1700);return}
+ if(Date.now()>=roboAt&&Engine.botPlay(S))push()},200);
 /* ---------- robots, used by the preview build only ---------- */
 function demo(){name=($("#nm").value||"").trim()||"You";code="ROBOT";S=Engine.create(code);S.host=ME;bots=["r1","r2","r3"];Engine.join(S,ME,name,PUB);["Robot Ada","Robot Ben","Robot Cy"].forEach((n,i)=>Engine.join(S,bots[i],n,""));startAt=Date.now();push();botT=setInterval(botMove,2300)}
 function botMove(){if(!S||!bots||S.phase!=="play"||!sheet.hidden&&S.players[S.turn].pid===ME)return;const id=Engine.waiting(S);if(!bots.includes(id))return;const p=S.players.find(p=>p.pid===id),R=n=>Engine.rnd(n);let a;
@@ -752,6 +800,8 @@ document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b||
  else if(d.mv)act({t:"move",to:+d.mv});
  else if(d.clue){close();act({t:"clue",from:d.clue})}
  else if(d.drop){const p=pl(d.drop);show(`<h2>Remove ${esc(p.name)}?</h2><p>Their phone is offline. If they're only out of signal, wait for them instead. If you remove them, their cards are shared out and they can't come back to this game.</p><div class="row"><button class="ghost" data-a="close">Wait</button><button class="go" data-cut="${esc(d.drop)}">Remove</button></div>`)}
+ else if(d.nobot){if(S&&Engine.dropBot(S,d.nobot))push()}
+ else if(d.smart){if(S&&S.phase==="lobby"){S.level=d.smart;LS.s("smart",d.smart);S.rev++;push()}}
  else if(d.cut){close();gone[d.cut]=Date.now();if(Engine.leave(S,d.cut))push()}
  else if(d.show){close();act({t:"show",card:d.show})}
  else if(d.mark){const m=M(),o=[undefined,"x","q","y"],n=o[(o.indexOf(m[d.mark])+1)%4];n?m[d.mark]=n:delete m[d.mark];LS.s(mkey,m);draw()}
@@ -767,10 +817,12 @@ document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b||
   case"rejoin":joinGo(LS.g("in").code);break;
   case"resume":close();S=LS.g("host");code=S.code;connect();push();break;
   case"share":{const u=location.href.split("#")[0]+"#"+V.code,t="Join my game of "+GAME+". Code "+V.code+": ";navigator.share?navigator.share({text:t+u}).catch(()=>{}):location.href="https://wa.me/?text="+encodeURIComponent(t+u);break}
+  case"addbot":if(S&&Engine.addBot(S))push();break;
+  case"fillbots":if(S){while(Engine.addBot(S));push()}break;
   case"start":{const x=Engine.start(S);x?toast(x):push();break}
   case"again":S.phase="lobby";S.rev++;push();break;
   case"leave":quit();break;
-  case"quit":{const h=isHost()&&!bots,p=h&&heir(),two=V.players.length<3;show(`<h2>Leave the game?</h2><p>${bots?"This ends the practice game.":h&&!p?"No other phone is connected right now, so leaving ends the game for everyone.":(two?"Only one player would be left, so the game ends and the answer is shown.":"Your cards are shared out equally between the other players. Any left over are shown to everyone. You can't come back to this game.")+(h?` ${esc(p.name)}'s phone takes over as host.`:"")}</p><div class="row"><button class="ghost" data-a="close">Stay</button><button class="go" data-a="leave">Leave</button></div>`)}break;
+  case"quit":{const h=isHost()&&!bots,p=h&&heir(),two=V.players.length<3;show(`<h2>Leave the game?</h2><p>${bots?"This ends the practice game.":h&&!p?(V.players.some(q=>!q.bot&&q.pid!==ME)?"No other phone is connected right now, so leaving ends the game for everyone.":"There are no other real players, so leaving ends the game."):(two?"Only one player would be left, so the game ends and the answer is shown.":"Your cards are shared out equally between the other players. Any left over are shown to everyone. You can't come back to this game.")+(h?` ${esc(p.name)}'s phone takes over as host.`:"")}</p><div class="row"><button class="ghost" data-a="close">Stay</button><button class="go" data-a="leave">Leave</button></div>`)}break;
   case"ask":case"accuse":pick={kind:d.a};picker(d.a);break;
   case"ask!":close();act({t:"ask",who:pick.who,how:pick.how});break;
   case"accuse!":close();act({t:"accuse",who:pick.who,how:pick.how,where:pick.where});break;
