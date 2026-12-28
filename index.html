@@ -105,6 +105,12 @@ main{flex:1;padding-bottom:14px}
 #nudge span{display:block;max-width:480px;margin:0 auto;background:#ffd98a;border-radius:10px;padding:10px 14px;box-shadow:0 6px 18px #0008}
 @keyframes nglow{from{box-shadow:inset 0 0 0 3px #ffd98a,inset 0 0 22px #ffd98a66}to{box-shadow:inset 0 0 0 5px #ffd98a,inset 0 0 60px #ffd98acc}}
 @media(prefers-reduced-motion:reduce){#nudge,.turn.me .clk.low{animation:none;box-shadow:inset 0 0 0 4px #ffd98a}}
+
+#snd{position:absolute;z-index:3;top:calc(env(safe-area-inset-top,0px) + 6px);right:max(10px,calc(50vw - 270px));width:44px;min-height:44px;padding:10px;border-radius:50%;background:#04100f8c;color:var(--cream)}#snd svg{display:block;width:24px;height:24px}#snd[data-on=false]{color:var(--dim)}
+.top{padding-right:46px}#end:not([hidden])~#snd{z-index:9;right:auto;left:max(10px,calc(50vw - 270px))}
+.snd{text-align:left;padding:10px 14px}.snd small{display:block;font-weight:400;font-size:14px;margin-top:2px}.snd[aria-pressed=true]{background:#f3e3bd;border-color:#f3e3bd;color:#1b0f22}
+.top.title{padding-right:0}
+.stack:has(.snd){margin-top:14px}
 /* the two endings. The stage is 6.5 m tall: --m is one metre at the side of the coach */
 #end{position:fixed;inset:0;z-index:8;background:#05100f;overflow:hidden;--m:calc(100vh/6.5);--m:calc(100dvh/6.5)}
 .stage{position:absolute;inset:0 0 0 50%;height:100%;width:min(100vw,62vh);width:min(100vw,62dvh);transform:translateX(-50%);overflow:hidden}
@@ -516,8 +522,8 @@ const GEMAT=/*GEMAT*/{"w0": [22.8, 31.7], "w1": [25.6, 37.6], "w2": [27.0, 42.2]
 const endBox=document.createElement("div");endBox.id="end";endBox.hidden=true;endBox.setAttribute("role","dialog");endBox.setAttribute("aria-modal","true");document.body.append(endBox);
 const STONE=`<svg viewBox="0 0 40 34" aria-hidden="true"><path d="M9 2h22l8 10-19 21L1 12z" fill="#bfe6ff"/><path d="M9 2l5 10H1zM31 2l8 10H26z" fill="#8cc4ec"/><path d="M9 2h22l-5 10H14z" fill="#f2fbff"/><path d="M14 12h12l-6 21z" fill="#dff3ff"/><path d="M1 12h13l6 21z" fill="#a4d3f3"/><path d="M39 12H26l-6 21z" fill="#79b3e0"/></svg>`;
 const layer=(k,c)=>`<img class="${c}" src="${url(k)}" alt="" draggable="false">`;
-let endRun=0;
-function endClose(){endRun++;if(endBox.hidden)return;endBox.hidden=true;endBox.className="";endBox.innerHTML=""}
+let endRun=0,endSound=()=>{};
+function endClose(){endRun++;if(endBox.hidden)return;endSound();endBox.hidden=true;endBox.className="";endBox.innerHTML=""}
 function ending(sol,solved,by){
  const [who,how,where]=sol,n=who.slice(1),T=CARDS[who].n,run=++endRun,ev=(id,l,x="")=>`<div class="ev"><span class="im">${pic(id)}</span><span><small>${l}</small>${esc(CARDS[id].n)}</span>${x}</div>`;
  const scene=solved
@@ -529,7 +535,7 @@ function ending(sol,solved,by){
  endBox.hidden=false;
  // start only once every picture is ready, so nothing pops in half way
  const ready=Promise.all([...endBox.querySelectorAll("img")].map(i=>i.decode().catch(()=>{})));
- Promise.race([ready,new Promise(r=>setTimeout(r,2500))]).then(()=>{if(run!==endRun)return;endBox.classList.add("on");setTimeout(()=>{if(run===endRun)endBox.classList.add("over")},calm.matches?0:solved?5600:7600)});
+ Promise.race([ready,new Promise(r=>setTimeout(r,2500))]).then(()=>{if(run!==endRun)return;endBox.classList.add("on");endSound(solved?"solved":"away");setTimeout(()=>{if(run===endRun)endBox.classList.add("over")},calm.matches?0:solved?5600:7600)});
 }
 
 /* Nudge: keeps a turn-based game with friends moving. Nothing in here knows about this game, so it can be copied.
@@ -561,13 +567,106 @@ function nudgePhone(soundOn){
  let ctx=null,touched=Date.now();
  // phones only allow sound after a tap
  const tap=()=>{touched=Date.now();el.hidden=true;try{ctx=ctx||new(window.AudioContext||window.webkitAudioContext)();if(ctx.state==="suspended")ctx.resume()}catch{}};
- document.addEventListener("pointerdown",tap,true);document.addEventListener("scroll",()=>{touched=Date.now()},{capture:true,passive:true});
+ document.addEventListener("pointerdown",tap,true);document.addEventListener("click",tap,true);document.addEventListener("scroll",()=>{touched=Date.now()},{capture:true,passive:true});
  const chime=()=>{if(!soundOn()||!ctx||ctx.state!=="running")return;[[660,0],[880,.16]].forEach(([f,t])=>{const o=ctx.createOscillator(),g=ctx.createGain(),s=ctx.currentTime+t;o.type="triangle";o.frequency.value=f;g.gain.setValueAtTime(0,s);g.gain.linearRampToValueAtTime(.14,s+.02);g.gain.exponentialRampToValueAtTime(.001,s+.5);o.connect(g).connect(ctx.destination);o.start(s);o.stop(s+.55)})};
  return{
   // stays until the player touches the screen or it is cleared
   alert(text){el.innerHTML="<span></span>";el.firstChild.textContent=text;el.hidden=true;void el.offsetWidth;el.hidden=false;try{navigator.vibrate?.([140,90,140])}catch{}chime()},
   clear(){el.hidden=true},
   idle:()=>Date.now()-touched}}
+
+/* Sound: everything you hear is worked out here in code, so there are no recordings and nothing to license.
+   Nothing in here knows about this game's rules, so the workshop part can be copied to other games.
+   gameSound() returns: play(name), loop(on) for the train, music(name) and hush() for the endings, wake() for the first tap. */
+const RATE=32000;
+function soundShop(RATE){
+ const TAU=Math.PI*2,make=s=>new Float32Array(Math.ceil(s*RATE)),note=n=>440*2**((n-69)/12);
+ let seed=1;const rnd=()=>{seed=seed*16807%2147483647;return seed/1073741823.5-1};
+ // band: a filter that keeps the sound around f. q: how narrow. kind: "band" or "low"
+ const filter=(b,f,q,kind="band")=>{let x1=0,x2=0,y1=0,y2=0;const F=typeof f==="function"?f:()=>f;let a0,a1,a2,b0,b1,b2;
+  for(let i=0;i<b.length;i++){if(i%64===0){const w=TAU*F(i/RATE)/RATE,al=Math.sin(w)/(2*q),c=Math.cos(w);a0=1+al;a1=-2*c/a0;a2=(1-al)/a0;if(kind==="low"){b0=b2=(1-c)/2/a0;b1=(1-c)/a0}else{b0=al/a0;b1=0;b2=-al/a0}}
+   const x=b[i],y=b0*x+b1*x1+b2*x2-a1*y1-a2*y2;x2=x1;x1=x;y2=y1;y1=y;b[i]=y}return b};
+ const noise=s=>{const b=make(s);for(let i=0;i<b.length;i++)b[i]=rnd();return b};
+ const mix=(b,a,t,g=1)=>{const o=Math.round(t*RATE);for(let i=0;i<a.length&&o+i<b.length;i++)if(o+i>=0)b[o+i]+=a[i]*g;return b};
+ const shape=(b,f)=>{for(let i=0;i<b.length;i++)b[i]*=f(i/RATE);return b};
+ // a plucked string
+ const pluck=(b,t,n,g,ring=.994)=>{const p=RATE/note(n)-.5,L=Math.floor(p),fr=p-L,d=new Float32Array(L);let low=0;for(let i=0;i<L;i++){low=low*.45+rnd()*.55;d[i]=low}
+  const o=Math.round(t*RATE),N=Math.min(b.length-o,RATE*2.4);let k=0,a1=0,y1=0;for(let i=0;i<N;i++){const a=d[k],y=a*(1-fr)+a1*fr;b[o+i]+=a*g*Math.min(1,i/40)*Math.min(1,(N-i)/800);d[k]=(y+y1)*.5*ring;a1=a;y1=y;k=(k+1)%L}};
+ // a soft mallet on a metal bar
+ const bell=(b,t,n,g,len=1.6)=>{const f=note(n),o=Math.round(t*RATE),N=Math.min(b.length-o,len*3*RATE);for(let i=0;i<N;i++){const s=i/RATE,fade=Math.min(1,(N-i)/900);b[o+i]+=g*fade*Math.min(1,s*300)*(Math.sin(TAU*f*s)*Math.exp(-s*3/len)+.28*Math.sin(TAU*f*3.98*s)*Math.exp(-s*9/len)+.1*Math.sin(TAU*f*9.8*s)*Math.exp(-s*28/len))}};
+ // held strings
+ const pad=(b,t,n,len,g,rise=.5)=>{const f=note(n),o=Math.round(t*RATE),N=Math.min(b.length-o,len*RATE);for(let i=0;i<N;i++){const s=i/RATE,e=Math.min(1,s/rise)*Math.min(1,(len-s)/.7),v=1+.0025*Math.sin(TAU*5*s)*Math.min(1,s);let x=0;for(let h=1;h<=5;h++)x+=(Math.sin(TAU*f*h*s*1.0015+v*3*h)+Math.sin(TAU*f*h*s*.9985+h))/h**1.7;b[o+i]+=x*g*e*e*.5}};
+ // something hard on wood
+ const knock=(b,t,f,g,len=.05)=>{const o=Math.round(t*RATE),N=Math.min(b.length-o,Math.round(len*7*RATE));for(let i=0;i<N;i++){const s=i/RATE;b[o+i]+=g*Math.min(1,i/12)*(Math.exp(-s/len)*(Math.sin(TAU*f*s)+.6*Math.sin(TAU*f*1.62*s)+.35*Math.sin(TAU*f*2.71*s))*.5+Math.exp(-s/.004)*rnd()*.6)}};
+ // the size of a room around the sound
+ const room=(b,wet,size=1)=>{const out=new Float32Array(b.length);for(const[d,k]of[[.0297,.8],[.0371,.79],[.0411,.77],[.0437,.75]]){const L=Math.round(d*size*RATE),z=new Float32Array(L);let j=0,lp=0;for(let i=0;i<b.length;i++){const y=z[j];lp=y*.65+lp*.35;z[j]=b[i]+lp*k;out[i]+=y*.25;j=(j+1)%L}}
+  for(const d of[.005,.0017]){const L=Math.round(d*RATE),z=new Float32Array(L);let j=0;for(let i=0;i<out.length;i++){const y=z[j],x=out[i]+y*.7;z[j]=x;out[i]=y-x*.7;j=(j+1)%L}}
+  for(let i=0;i<b.length;i++)b[i]=b[i]+out[i]*wet;return b};
+ // finish: set the loudest point, and end in silence so nothing clicks
+ const done=(b,peak,tail=.05,push=1)=>{let m=0;for(const v of b)m=Math.max(m,Math.abs(v));if(push>1){for(let i=0;i<b.length;i++)b[i]=Math.tanh(b[i]/m*push);m=Math.tanh(push)}const n=tail*RATE;for(let i=0;i<b.length;i++)b[i]*=peak/m*Math.min(1,(b.length-i)/n);return b};
+ const steam=(b,t,len,g)=>mix(b,shape(filter(noise(len),s=>2600-900*s/len,.7),s=>Math.min(1,s/.05)*(1-s/len)**2),t,g);
+ const whistle=(b,t,len,g,low=0)=>{const N=len*RATE,o=Math.round(t*RATE),ph=[0,0,0,0,0];const F=[58,63,66,70,73].map(n=>note(n+low));for(let i=0;i<N&&o+i<b.length;i++){const s=i/RATE,e=Math.min(1,s/.14)*Math.min(1,(len-s)/.35),bend=1-.045*Math.exp(-s/.07)-.05*Math.max(0,1-(len-s)/.35);let x=0;F.forEach((f,k)=>{ph[k]+=TAU*f*bend*(1+.0012*Math.sin(TAU*(4.6+k*.3)*s))/RATE;x+=Math.sin(ph[k])+.32*Math.sin(2*ph[k]+k)+.12*Math.sin(3*ph[k])});b[o+i]+=x*g*e*.2}
+  mix(b,shape(filter(noise(len),1500,1.2),s=>Math.min(1,s/.1)*Math.min(1,(len-s)/.3)),t,g*.35)};
+ // 8 seconds of rail joints, made so that the end runs into the beginning
+ const train=()=>{const T=8,X=.8,n=make(T+X);let v=0;for(let i=0;i<n.length;i++){v=v*.985+rnd()*.12;n[i]=v}
+  filter(n,190,.6,"low");const hiss=filter(noise(T+X),720,.5);for(let i=0;i<n.length;i++)n[i]=n[i]*.32+hiss[i]*.16;
+  const b=make(T),W=X*RATE;for(let i=0;i<b.length;i++){b[i]=n[i];if(i<W){const k=i/W;b[i]=n[i]*Math.sqrt(k)+n[b.length+i]*Math.sqrt(1-k)}}
+  const c=make(T+1);[0,2,4,6].forEach((t,j)=>[[0,1],[.17,.72],[.62,.85],[.79,.6]].forEach(([d,g],k)=>{const s=t+d+.1;knock(c,s,215+(k%2)*34+j*4,g*.7,.045);knock(c,s+.006,520+(k%2)*80,g*.3,.024);mix(c,shape(filter(noise(.09),900,1.5),q=>Math.exp(-q/.02)),s,g*.3)}));
+  room(c,.35,.8);const o=make(T);for(let i=0;i<c.length;i++)o[i%o.length]+=c[i];for(let i=0;i<b.length;i++)b[i]=Math.tanh((b[i]*.55+o[i]*.75)*1.6);let m=0;for(const x of b)m=Math.max(m,Math.abs(x));return b.map(x=>x*.5/m)};
+ return{
+  train,
+  whistle(){const b=make(4.6);whistle(b,0,.75,.8);whistle(b,1.02,2.1,1);steam(b,2.9,1.2,.5);return done(room(b,.7,1.3),.5,.3)},
+  dice(){const b=make(1.7);[[.42,900,1],[.5,1240,.4],[.72,820,.75],[.79,1130,.3],[.93,980,.5],[1.03,860,.34],[1.1,1050,.2]].forEach(([t,f,g])=>{knock(b,t,f,g,.018);knock(b,t,f*.31,g*.5,.03)});return done(room(b,.2,.5),.5)},
+  card(){const b=make(.5);mix(b,shape(filter(noise(.16),s=>1800+s*15000,1.1),s=>Math.sin(Math.PI*s/.16)**2),0,1);knock(b,.15,520,.34,.012);return done(b,.3)},
+  move(){const b=make(1.1);[[.08,.9],[.33,.7],[.57,1]].forEach(([t,g],i)=>{knock(b,t,120+i%2*18,g*.8,.03);mix(b,shape(filter(noise(.1),700+i%2*180,1),s=>Math.exp(-s/.018)),t,g)});return done(room(b,.3,.6),.3)},
+  search(){const b=make(2.2);[.12,.42,.62,1.02,1.2,1.55].forEach((t,i)=>mix(b,shape(filter(noise(.26),s=>1300+i%3*700+s*3000,.9),s=>Math.sin(Math.PI*s/.26)**2*(.6+.4*Math.sin(s*190))),t,.5+i%2*.3));[[.34,430],[.92,610],[1.44,350]].forEach(([t,f])=>knock(b,t,f,.45,.02));return done(room(b,.25,.6),.26)},
+  turn(){const b=make(2.2);bell(b,0,76,.6,1.1);bell(b,.17,81,.8,1.4);return done(room(b,.35),.36,.4)},
+  owe(){const b=make(1.6);bell(b,0,74,.7,.7);bell(b,.15,74,.7,.8);return done(room(b,.3),.34,.3)},
+  perk(){const b=make(2.4);[69,73,76,81,85].forEach((n,i)=>bell(b,i*.085,n,.5+i*.08,1));return done(room(b,.4),.34,.4)},
+  dud(){const b=make(1.5);pluck(b,0,50,.8,.985);pluck(b,.2,49,.8,.985);pluck(b,.42,44,1,.985);return done(room(b,.2),.4,.3)},
+  silence(){const b=make(3);[57,60,64,68].forEach((n,i)=>bell(b,i*.24,n,.6,1.3));pad(b,.5,45,2.4,.3,.9);return done(room(b,.55,1.2),.36,.5)},
+  wrong(){const b=make(3);[38,44].forEach(n=>pad(b,0,n+12,2.4,.5,.05));knock(b,0,85,1.6,.22);knock(b,.02,62,1.4,.3);steam(b,.5,1.6,.35);return done(room(b,.4,1.2),.45,.5)},
+  last(){const b=make(3.6);[0,.28,1.2,1.48,2.4,2.68].forEach((t,i)=>{knock(b,t,95,i%2?.8:1.2,.07);knock(b,t,190,i%2?.3:.45,.04)});pad(b,.2,57,3.2,.22,1.4);pad(b,.2,58,3.2,.16,1.6);return done(room(b,.35),.42,.5)},
+  // about 13 seconds: creeping strings, a stab when the thief is caught at 3.5 s, then the sun comes up
+  solved(){const b=make(14),q=3.5/8;[45,52,51,52,45,53,52,56].forEach((n,i)=>{pluck(b,i*q,n,.8);if(i%2)pluck(b,i*q+q/2,n+12,.32)});pad(b,.4,57,3.2,.1,2.4);pad(b,.4,60,3.2,.09,2.6);
+   const h=3.5,k=.42;[45,57,61,64,69].forEach((n,i)=>{pluck(b,h+i*.012,n,.8);pad(b,h,n,2.7,.13,.06)});knock(b,h,80,1.6,.2);
+   [[50,57,62,66],[52,56,62,64],[54,57,61,66],[50,57,62,66],[52,56,62,64],[45,57,61,64]].forEach((c,i)=>{const t=h+(i+1)*3*k,last=i===5;c.forEach((n,j)=>{pad(b,t,n,last?3:k*3+.5,.085,.18);pluck(b,t+j*k*.5,n,j?.3:.75)})});
+   [[1,73,1],[2,76,1],[3,78,1.5],[4.5,81,.5],[5,78,1],[6,80,1.5],[7.5,83,.5],[8,80,1],[9,81,1.5],[10.5,85,.5],[11,81,1],[12,86,1.5],[13.5,85,.5],[14,83,1],[15,83,1],[16,80,1],[17,83,1],[18,81,3]].forEach(([p,n,l])=>bell(b,h+p*k,n,.42,Math.max(1,l)));
+   return done(room(b,.4,1.2),.55,1.2,2.6)},
+  // about 14 seconds: the train stops, tiptoes along the platform, a glint, and a question left open
+  away(){const b=make(14.5);steam(b,.3,2.4,.5);[[2.6,300],[2.72,210]].forEach(([t,f])=>knock(b,t,f,.45,.05));
+   const t0=3.1,q=.4375;[50,57,56,57,50,58,57,53].forEach((n,i)=>{pluck(b,t0+i*q,n,.8,.99);if(i%2===0)pluck(b,t0+i*q+q*.66,n+12,.28,.988)});[[1,74],[1.66,77],[3,76],[3.66,80],[5,81],[5.66,77],[6.33,76]].forEach(([p,n])=>bell(b,t0+p*q,n,.28,.5));
+   const g=6.65;[86,89,93,98].forEach((n,i)=>bell(b,g+i*.07,n,.22,1.2));[38,50,57,62,65].forEach(n=>pad(b,g,n,3.4,.15,.3));[34,50,58,62,65].forEach(n=>pad(b,g+3,n,2.2,.13,.4));[33,49,57,61,67].forEach(n=>pad(b,g+4.8,n,2.9,.13,.5));
+   [[.9,77,1],[1.7,76,.7],[2.3,74,1],[3.1,82,1],[3.9,81,.7],[4.4,77,.8],[5.1,79,1],[5.9,76,.8],[6.5,73,2]].forEach(([p,n,l])=>bell(b,g+p,n,.36,l*1.2));whistle(b,g+5,1.9,.14,-1);
+   return done(room(b,.5,1.3),.5,1.4,1.5)}}}
+function gameSound(){
+ const Ctx=window.AudioContext||window.webkitAudioContext,ready={};let ctx=null,out=null,run=null,tune=null,wants=false,making=false,late=null,held=false;
+ const NAMES=Object.keys(soundShop(RATE)),put=(n,d)=>{const b=ctx.createBuffer(1,d.length,RATE);b.getChannelData(0).set(d);ready[n]=b;if(n==="train")train();if(late?.n===n)again()};
+ // made once, after the first tap, by a worker in the background so the game never stutters
+ const prepare=()=>{if(making)return;making=true;
+  const here=()=>{const shop=soundShop(RATE),next=()=>{const n=NAMES.find(n=>!ready[n]);if(!n)return;put(n,shop[n]());setTimeout(next,60)};next()};
+  try{const u=URL.createObjectURL(new Blob([`const S=(${soundShop})(${RATE});for(const n in S){const d=S[n]();postMessage([n,d],[d.buffer])}`],{type:"text/javascript"})),w=new Worker(u);let left=NAMES.length;w.onmessage=e=>{put(...e.data);if(!--left){w.terminate();URL.revokeObjectURL(u)}};w.onerror=()=>{w.terminate();here()}}catch{here()}};
+ const source=(n,g,loop,rise)=>{const s=ctx.createBufferSource(),v=ctx.createGain();s.buffer=ready[n];s.loop=!!loop;v.gain.setValueAtTime(rise?0:g,ctx.currentTime);if(rise)v.gain.linearRampToValueAtTime(g,ctx.currentTime+rise);s.connect(v).connect(out);s.start();return{s,v}};
+ const fade=(x,t)=>{if(!x)return;const n=ctx.currentTime;x.v.gain.cancelScheduledValues(n);x.v.gain.setValueAtTime(x.v.gain.value,n);x.v.gain.linearRampToValueAtTime(0,n+t);x.s.stop(n+t+.05)};
+ const on=()=>!!ctx&&ctx.state==="running"&&!document.hidden&&!held;
+ const train=()=>{if(wants&&on()&&!run&&ready.train)run=source("train",.8,true,4);else if(!wants&&run){fade(run,1.2);run=null}};
+ // phones only allow sound after a tap
+ const wake=()=>{if(!Ctx||document.hidden||held)return;try{if(!ctx){ctx=new Ctx();out=ctx.createDynamicsCompressor();out.threshold.value=-10;out.ratio.value=6;out.connect(ctx.destination);ctx.onstatechange=()=>{if(on()){prepare();train();again()}}}if(ctx.state!=="running")ctx.resume()?.catch?.(()=>{})}catch{}};
+ // a sound asked for just before the phone was ready still plays, unless its moment has passed
+ const again=()=>{const l=late;if(!l||!on()||!ready[l.n])return;late=null;if(Date.now()-l.t<l.max)l.music?api.music(l.n):api.play(l.n,l.g)};
+ const api={wake,
+  play(n,g=1){if(!on()||!ready[n]){late={n,g,t:Date.now(),max:1200};return}source(n,g)},
+  loop(w){wants=!!w;if(ctx)train()},
+  music(n){api.hush(.2);if(!on()||!ready[n]){late={n,music:1,t:Date.now(),max:700};return}tune=source(n,1)},
+  hush(t=.8){if(late?.music)late=null;if(tune){try{fade(tune,t)}catch{}tune=null}},
+  // silence everything for a while, such as during an advert, without touching the player's choice
+  hold(x){held=!!x;late=null;if(held)ctx?.suspend();else wake()},
+  stop(){wants=false;late=null;if(ctx){train();api.hush(.15)}},
+  state:()=>({ctx:ctx?.state||"none",train:!!run,music:!!tune,made:Object.keys(ready).length,of:NAMES.length})};
+ ["pointerdown","pointerup","click","keydown"].forEach(e=>document.addEventListener(e,wake,true));
+ // no sound from a phone that is locked or showing something else
+ document.addEventListener("visibilitychange",()=>{if(!ctx)return;if(document.hidden)ctx.suspend();else wake()});
+ return api}
 
 let bots=null,botT=0;
 const $=q=>document.querySelector(q),app=$("#app"),sheet=$("#sheet"),box=$("#sheet>div");
@@ -760,17 +859,37 @@ function slide(before,old,v){if(calm.matches)return;v.players.forEach(p=>{const 
  g.animate([{transform:`translate(${dx}px,${dy}px) scale(1)`},{transform:`translate(${dx/2-22}px,${dy/2}px) scale(1.55)`,offset:.5},{transform:"none"}],{duration:850,easing:"cubic-bezier(.45,.05,.3,1)"}).finished.then(done,done)})}
 let noteWait=0;
 function effects(old,v){if(!old||old.code!==v.code)return;
- if(v.phase==="play"&&(old.phase!=="play"||old.gid!==v.gid)){banner("All aboard!","The diamond is gone");return}
+ if(v.phase==="play"&&(old.phase!=="play"||old.gid!==v.gid)){banner("All aboard!","The diamond is gone");snd("whistle");soundTip();return}
  if(old.phase==="play"&&v.phase==="over"){if(v.why!=="left")ending(v.sol,!!v.winner,v.winner&&v.winner!==ME?v.winName||"":v.winner?"You":"");return}
  if(v.phase!=="play")return;
- const rolled=v.dice&&v.dice.id!==old.dice?.id&&v.players.some(p=>p.pid===v.dice.pid);if(rolled)dice(v.dice.n,v.dice.pid===ME?"You":pl(v.dice.pid).name,v.dice.k);
+ const rolled=v.dice&&v.dice.id!==old.dice?.id&&v.players.some(p=>p.pid===v.dice.pid);if(rolled)snd("dice",v.dice.pid===ME);if(rolled)dice(v.dice.n,v.dice.pid===ME?"You":pl(v.dice.pid).name,v.dice.k);
  // the tip-off has its own card to show, the other perks get a gift card
- if(rolled&&v.dice.n===5&&v.dice.pid===ME&&v.dice.k!=="tip"){const id=v.dice.id;setTimeout(()=>{if(V&&V.phase==="play"&&V.dice?.id===id)perk(V.dice.k)},1800)}
- if(v.turn===ME&&old.turn===ME&&old.again===ME&&v.step==="roll"&&old.step!=="roll")banner("Extra turn","Roll again");
- if(v.searched.length>old.searched.length&&(v.turn===ME||tab==="train"&&sheet.hidden))seek("c"+v.searched[v.searched.length-1]);
- if(v.players.some((p,i)=>p.out&&old.players.find(q=>q.pid===p.pid&&!q.out)))blackout();
- const finale=v.last&&!old.last;if(finale)setTimeout(()=>{if(V&&V.phase==="play"&&V.last)banner(V.last===ME?"Your last chance":"One last chance",V.last===ME?"Solve it this turn, or the thief gets away":pl(V.last).name+" has one turn to solve it")},rolled?1900:1500);
- else if(v.turn===ME&&old.turn!==ME)setTimeout(()=>{if(V&&V.phase==="play"&&V.turn===ME&&V.step==="roll")banner("Your turn","Roll to move")},v.searched.length>old.searched.length?2200:rolled?1900:300)}
+ if(rolled&&v.dice.n===5&&v.dice.pid===ME&&v.dice.k!=="tip"){const id=v.dice.id;setTimeout(()=>{if(V&&V.phase==="play"&&V.dice?.id===id){snd("perk",1);perk(V.dice.k)}},1800)}
+ if(v.turn===ME&&old.turn===ME&&old.again===ME&&v.step==="roll"&&old.step!=="roll"){banner("Extra turn","Roll again");snd("turn",1)}
+ {const m=v.players.filter(p=>old.players.some(q=>q.pid===p.pid&&q.pos!==p.pos));if(m.length)snd("move",m.some(p=>p.pid===ME))}
+ if(v.waiting===ME&&old.waiting!==ME&&v.turn!==ME)snd("owe",1);
+ if(v.searched.length>old.searched.length&&(v.turn===ME||tab==="train"&&sheet.hidden))seek("c"+v.searched[v.searched.length-1]);if(v.searched.length>old.searched.length)snd("search",v.turn===ME);
+ if(v.players.some((p,i)=>p.out&&old.players.find(q=>q.pid===p.pid&&!q.out))){blackout();if(!v.players.some(p=>p.pid===ME&&p.out&&old.players.find(q=>q.pid===ME&&!q.out)))snd("wrong")}
+ const finale=v.last&&!old.last;if(finale)setTimeout(()=>{if(V&&V.phase==="play"&&V.last){snd("last",V.last===ME);banner(V.last===ME?"Your last chance":"One last chance",V.last===ME?"Solve it this turn, or the thief gets away":pl(V.last).name+" has one turn to solve it")}},rolled?1900:1500);
+ else if(v.turn===ME&&old.turn!==ME)setTimeout(()=>{if(V&&V.phase==="play"&&V.turn===ME&&V.step==="roll"){snd("turn",1);banner("Your turn","Roll to move")}},v.searched.length>old.searched.length?2200:rolled?1900:300)}
+/* ---------- sound (see sound.js) ----------
+   Phones in one room would play everything a moment apart, so the host's phone plays the train, the music and
+   everybody's moves, and the others only their own moves. Each player can change that on their own phone. */
+const SND=gameSound();
+if(LS.g("quiet")){LS.s("sound","off");LS.s("quiet",null)}
+const soundMode=()=>LS.g("sound")||(isHost()||!code?"all":"own");
+function snd(n,mine){const m=soundMode();if(m==="all"||m==="own"&&mine)SND.play(n)}
+const aboard=()=>SND.loop(soundMode()==="all"&&!!V&&V.phase==="play");
+const SPEAK=on=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4.5v-15L7 9z" fill="currentColor"/><path d="${on?"M15.5 8.5a5 5 0 0 1 0 7M18 5.5a9 9 0 0 1 0 13":"m16 9.5 5 5m0-5-5 5"}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+const sndBtn=document.createElement("button");sndBtn.id="snd";sndBtn.dataset.a="sounds";document.body.append(sndBtn);
+function sndDraw(){const on=soundMode()!=="off";if(sndBtn.dataset.on===String(on))return;sndBtn.dataset.on=on;sndBtn.innerHTML=SPEAK(on);sndBtn.setAttribute("aria-label",on?"Sound is on":"Sound is off")}
+const MODES=[["all","Everything","The train, the music and everybody's moves"],["own","Only my moves","My dice and cards, and a bell when it's my turn"],["off","Off","No sound at all on this phone"]];
+function soundSheet(){const m=soundMode();show(`<h2>Sound on this phone</h2><div class="stack">${MODES.map(([k,t,s])=>`<button class="ghost snd" data-sound="${k}" aria-pressed="${m===k}"><b>${t}</b><small>${s}</small></button>`).join("")}</div><p class="dim sm">Playing in the same room? Choose Everything on one phone only, so the train and the music don't clash.</p><button class="go" style="width:100%" data-a="close">Done</button>`,1)}
+function setSound(k){const was=soundMode();LS.s("sound",k);if(k!=="all"){SND.hush(.15);if(k==="off")SND.stop()}draw();soundSheet();if(k!=="off"&&k!==was)SND.play(k==="all"?"whistle":"turn")}
+// told once, on a phone that doesn't play the train by itself
+function soundTip(){if(soundMode()==="own"&&!LS.g("sound")&&!LS.g("sndtip")){LS.s("sndtip",1);setTimeout(()=>toast("Want the train and music too? Tap the speaker at the top."),2200)}}
+// the endings: ending.js calls this when the pictures start moving
+let replayed=false;endSound=k=>{if(!k)return SND.hush();if(soundMode()==="all"||soundMode()==="own"&&replayed)SND.music(k);replayed=false};
 function toast(t){const e=$("#toast");e.textContent=t;e.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>e.hidden=true,2800)}
 // keep: something to read, which stays open while others play
 function show(h,keep){const was=sheet.hidden;keep?sheet.dataset.keep=1:delete sheet.dataset.keep;box.innerHTML=h;sheet.hidden=false;sheet.classList.toggle("up",was);box.scrollTop=0}
@@ -783,7 +902,8 @@ function mark(id){if(V.hand.includes(id))return["no","Mine"];if(V.pub.includes(i
 function why(id){return V.hand.includes(id)?"in your hand":V.pub.includes(id)?"cleared at the start":V.seen[id]?"held by "+V.seen[id]:""}
 function showNote(n){
  if(n.k==="left"){const list=(t,a,f)=>a.length?`<h3 style="margin:16px 0 8px">${t}</h3><div class="cards three">${a.map((c,i)=>card(c,f,"","flip",i)).join("")}</div>`:"";
-  return show(`<h2>${esc(n.who)} has left</h2><p>${n.items.length?"Their cards were shared out equally.":"There weren't enough cards to share equally, so everyone gets to see them."}${n.none?" Nobody else could answer your question.":""}</p>${list("Now in your hand",n.items.map(x=>x.card))}${list("Cleared for everyone",n.pub)}<p></p><button class="go" style="width:100%" data-a="close">Got it</button>`,1)}
+  snd("card",1);return show(`<h2>${esc(n.who)} has left</h2><p>${n.items.length?"Their cards were shared out equally.":"There weren't enough cards to share equally, so everyone gets to see them."}${n.none?" Nobody else could answer your question.":""}</p>${list("Now in your hand",n.items.map(x=>x.card))}${list("Cleared for everyone",n.pub)}<p></p><button class="go" style="width:100%" data-a="close">Got it</button>`,1)}
+ snd({pass:"perk",dud:"dud",none:"silence",wrong:"wrong"}[n.k]||"card",1);
  const T={shown:["Between you and them","Only you can see this. It's marked off in your notebook."],tip:["A tip-off!",(n.perk?"Your perk is a secret look at another player's card.":"Found under a seat cushion.")+" Only you can see this."],pass:["A rail pass!","Next time you move, you can go to any carriage. It keeps until you need it."],dud:["One stale sandwich","No clues here. Someone will be hungry, though."],none:["Silence…","Nobody could show you a card. If none of the three is yours or already cleared, you've cracked it."],clue:["Your free clue","Only you can see this. It's marked off in your notebook. You can still ask or search where you are."],wrong:["Wrong accusation","You're off the case, but you still have to answer questions."]}[n.k];
  show(`<h2>${T[0]}</h2><p>${T[1]}</p>${n.items?`<div class="cards ${n.items.length===1?"one":""}">${n.items.map((c,i)=>card(c.card,"from "+c.from,"","flip",i)).join("")}</div>`:""}<p></p><button class="go" style="width:100%" data-a="close">Got it</button>`,1)}
 function answerSheet(){const q=V.q;show(`<h2>${esc(pl(q.by).name)} is asking you</h2><p>Was it <b>${CARDS[q.who].n}</b>, with the <b>${CARDS[q.how].n.toLowerCase()}</b>, hidden in the <b>${CARDS[q.where].n}</b>? Tap one card to show them in secret.</p><div class="cards ${[q.who,q.how,q.where].filter(c=>V.hand.includes(c)).length===3?"three":""}">${[q.who,q.how,q.where].filter(c=>V.hand.includes(c)).map(c=>card(c,"Show this",`data-show="${c}"`)).join("")}</div>`)}
@@ -801,9 +921,10 @@ function home(){const h=(location.hash.slice(1).match(/^[A-Za-z]{5}$/)||[""])[0]
  <label for="cd">Game code</label><div class="row"><input id="cd" maxlength="5" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="5 letters" value="${esc(h||cd0)}"><button class="go" data-a="join" style="flex:0 0 110px">Join</button></div>
  <p class="dim" style="text-align:center;margin:16px 0 8px">or</p><div class="stack">${window.KC_DEMO?`<button class="go" data-a="demo">Try it with 3 robot players</button><div class="row"><button class="ghost" data-a="seewin">Watch: solved</button><button class="ghost" data-a="seelose">Watch: thief escapes</button></div>`:""}<button class="ghost" data-a="host">Host a new game</button><div class="row"><button class="ghost" data-a="story">The story</button><button class="ghost" data-a="rules">How to play</button></div></div><p></p>`;place()}
 let cd0="";
-function rules(){show(`<h2>How to play</h2><p>There are 7 passengers, 7 tricks and 8 carriages. One of each is the answer. All the other cards are dealt out, so any card you hold or see is <b>not</b> the answer.</p><p><b>On your turn</b></p><ol><li>Roll the dice:<br><b>1 to 4</b> Tap a glowing carriage to move.<br><b>Free clue</b> Stay where you are and pick a player, who shows you one of their cards in secret. Or ride to any carriage instead.<br><b>Perk</b> Stay where you are and get one at random: a secret look at another player's card, a rail pass for a later turn, a double action (ask and search this turn) or an extra turn.</li><li>Then do one thing where you are:<br><b>Ask</b> about a passenger and a trick in that carriage. The next player who holds one of the three must secretly show you a card. With 4 or more players, two people answer.<br><b>Search</b> the carriage, once per game each. You may find a tip-off, a rail pass or nothing.</li><li>End your turn, or accuse.</li></ol><p><b>Accuse</b> on your turn when you're sure. All three right wins. Any part wrong and you're out, but you still answer questions. The last detective left gets one final turn. If they don't solve it, the thief gets away.</p><p><b>Leaving:</b> tap Cards, then Leave. That player's cards are shared out equally, and any left over are shown to everyone.</p><p>You can't ask twice in a row from the same carriage. Your notebook marks off cards you've seen; tap any other line to add your own ✕, ? or ✓.</p><p>The host's phone runs the game, so keep it unlocked with the game open. If the host leaves, another phone takes over.</p><p><b>Slow turns:</b> after 45 seconds your phone reminds you that it's your move. After a minute the others can nudge you, up to three times a turn. If you owe somebody a card, both come sooner. The host can also set a turn timer before the start. When it runs out, your turn passes on, or a card you owe is picked for you. The last chance gets double time.</p><p><b>Robots:</b> before the game starts, the host can fill empty places with robot players. They follow the same rules and only know what a player in their seat would know.</p><button class="go" style="width:100%" data-a="close">Got it</button>`,1)}
+function rules(){show(`<h2>How to play</h2><p>There are 7 passengers, 7 tricks and 8 carriages. One of each is the answer. All the other cards are dealt out, so any card you hold or see is <b>not</b> the answer.</p><p><b>On your turn</b></p><ol><li>Roll the dice:<br><b>1 to 4</b> Tap a glowing carriage to move.<br><b>Free clue</b> Stay where you are and pick a player, who shows you one of their cards in secret. Or ride to any carriage instead.<br><b>Perk</b> Stay where you are and get one at random: a secret look at another player's card, a rail pass for a later turn, a double action (ask and search this turn) or an extra turn.</li><li>Then do one thing where you are:<br><b>Ask</b> about a passenger and a trick in that carriage. The next player who holds one of the three must secretly show you a card. With 4 or more players, two people answer.<br><b>Search</b> the carriage, once per game each. You may find a tip-off, a rail pass or nothing.</li><li>End your turn, or accuse.</li></ol><p><b>Accuse</b> on your turn when you're sure. All three right wins. Any part wrong and you're out, but you still answer questions. The last detective left gets one final turn. If they don't solve it, the thief gets away.</p><p><b>Leaving:</b> tap Cards, then Leave. That player's cards are shared out equally, and any left over are shown to everyone.</p><p>You can't ask twice in a row from the same carriage. Your notebook marks off cards you've seen; tap any other line to add your own ✕, ? or ✓.</p><p>The host's phone runs the game, so keep it unlocked with the game open. If the host leaves, another phone takes over.</p><p><b>Slow turns:</b> after 45 seconds your phone reminds you that it's your move. After a minute the others can nudge you, up to three times a turn. If you owe somebody a card, both come sooner. The host can also set a turn timer before the start. When it runs out, your turn passes on, or a card you owe is picked for you. The last chance gets double time.</p><p><b>Sound:</b> tap the speaker at the top to choose what this phone plays, or to turn it off. In one room, let one phone play the train and the music.</p><p><b>Robots:</b> before the game starts, the host can fill empty places with robot players. They follow the same rules and only know what a player in their seat would know.</p><button class="go" style="width:100%" data-a="close">Got it</button>`,1)}
 function story(){LS.s("told",1);show(`<h2>The story</h2>${STORY.open.map(p=>`<p>${p}</p>`).join("")}<h3 style="margin:20px 0 4px">The suspects</h3>${WHO.map(c=>`<div class="sus">${mini(c[0])}<div><b>${esc(c[2])}</b>, ${esc(c[3])}<br>${esc(MOTIVE[c[0]])}</div></div>`).join("")}<p class="dim">Everyone has a motive, but the thief changes every game. Don't take these as clues.</p><div class="foot"><button class="go" data-a="close">Got it</button></div>`,1)}
 function draw(){
+ aboard();sndDraw();
  if(!code){if(!$("#nm"))home();return}
  if(!V){put(`${SCENE}<h2 class="title" style="margin-top:-30px">${netUp()?"Looking for game "+esc(code)+"…":"Connecting…"}</h2><p>${!netUp()?netMsg():findMsg()}</p><button class="ghost" data-a="leave">Cancel</button>`);return}
  const lost=!netUp()?netMsg()+(isHost()&&Date.now()-startAt>12000?" Nobody can join or play until this phone is back online.":""):!isHost()&&Date.now()-lastPong>14000?awayMsg()||"Waiting for the host's phone. Ask them to open the game.":"";
@@ -816,7 +937,7 @@ function draw(){
  let body="";
  if(tab==="train")body=`<div class="train${mine&&/move|clue/.test(V.step)?" pick":""}">`+CAR.map((c,i)=>{const can=mine&&(V.step==="clue"&&i!==me.pos||V.step==="move"&&(V.pass||Math.abs(i-me.pos)<=V.roll)),s=V.searched.includes(i);return`<button class="car${can?" can":""}${i===me.pos?" here":""}" ${can?`data-mv="${i}"`:"tabindex=-1"}>${pic(c[0])}<span class="nm">${esc(c[2])}<small>${s?"searched":c[3]}</small></span><span class="toks">${V.players.filter(p=>p.pos===i).map(tok).join("")}</span></button>`}).join("")+`<div class="pass"><i></i></div></div>`;
  if(tab==="notes")body=[["Who",WHO],["How",HOW],["Where",CAR]].map(([h,L])=>`<h2 style="margin:14px 0 6px">${h}</h2>`+L.map(c=>{const m=mark(c[0]),w=why(c[0]);return`<button class="nr${m[0]==="no"?" gone":""}" ${w?"":`data-mark="${c[0]}"`}>${mini(c[0])}<span class="t"><span>${esc(c[2])}</span>${w?` <small>${esc(w)}</small>`:""}</span><span class="mk ${m[0]}">${m[1]==="Mine"||m[1]==="Out"?"✕":m[1]}</span></button>`}).join("")).join("");
- if(tab==="cards")body=`<h2 style="margin:8px 0 10px">Your cards</h2><div class="cards">${V.hand.map((c,i)=>card(c,"","","",i)).join("")}</div>${V.pub.length?`<h2 style="margin:22px 0 10px">Cleared for everyone</h2><div class="cards">${V.pub.map((c,i)=>card(c,"","","",i)).join("")}</div>`:""}<h2 style="margin:22px 0 6px">Detectives</h2>${V.players.map(p=>`<div class="pl">${tok(p)}<span>${esc(p.name)}${p.pid===ME?" (you)":p.bot?" (robot)":""}, ${p.n} cards${p.out?", off the case":""}${p.on?"":", offline"}</span>${isHost()&&!p.on&&p.pid!==ME?`<button class="ghost sm" style="margin-left:auto;min-height:40px;padding:6px 12px" data-drop="${esc(p.pid)}">Remove</button>`:""}</div>`).join("")}<p></p><div class="row"><button class="ghost" data-a="rules">How to play</button><button class="ghost" data-a="quit">Leave</button></div>${V.clock&&!bots?`<p></p><button class="ghost" style="width:100%" data-a="sound">Nudge sound: ${LS.g("quiet")?"off":"on"}</button>`:""}`;
+ if(tab==="cards")body=`<h2 style="margin:8px 0 10px">Your cards</h2><div class="cards">${V.hand.map((c,i)=>card(c,"","","",i)).join("")}</div>${V.pub.length?`<h2 style="margin:22px 0 10px">Cleared for everyone</h2><div class="cards">${V.pub.map((c,i)=>card(c,"","","",i)).join("")}</div>`:""}<h2 style="margin:22px 0 6px">Detectives</h2>${V.players.map(p=>`<div class="pl">${tok(p)}<span>${esc(p.name)}${p.pid===ME?" (you)":p.bot?" (robot)":""}, ${p.n} cards${p.out?", off the case":""}${p.on?"":", offline"}</span>${isHost()&&!p.on&&p.pid!==ME?`<button class="ghost sm" style="margin-left:auto;min-height:40px;padding:6px 12px" data-drop="${esc(p.pid)}">Remove</button>`:""}</div>`).join("")}<p></p><div class="row"><button class="ghost" data-a="rules">How to play</button><button class="ghost" data-a="quit">Leave</button></div><p></p><button class="ghost" style="width:100%" data-a="sounds">Sound: ${MODES.find(x=>x[0]===soundMode())[1].toLowerCase()}</button>`;
  if(tab==="log")body=`<button class="ghost" style="width:100%;margin:4px 0 12px" data-a="story">The story and the suspects</button><ul class="lg">${V.log.slice().reverse().map(l=>`<li>${esc(l)}</li>`).join("")}</ul>`;
  let A="";if(mine){const acc=`<button class="ghost" data-a="accuse">Accuse</button>`;
   A=V.step==="roll"?`<div class="row"><button class="go" data-a="roll">Roll</button>${acc}</div>`:V.step==="move"?acc:V.step==="clue"?`<div class="row"><button class="go" data-a="clue">Get a free clue</button>${acc}</div>`:V.step==="act"?`<div class="row"><button class="go" data-a="ask" ${V.lastQ===me.pos?"disabled":""}>Ask</button><button class="go" data-a="search" ${V.searched.includes(me.pos)?"disabled":""}>Search</button></div><div class="row">${acc}<button class="ghost" data-a="${V.last===ME?"late":"end"}">End turn</button></div>`:V.last===ME?`<div class="row"><button class="ghost" data-a="late">End turn</button><button class="go" data-a="accuse">Accuse</button></div>`:`<div class="row"><button class="go" data-a="end">End turn</button>${acc}</div>`}
@@ -827,7 +948,7 @@ function draw(){
  const html=`<div class="top"><h2>${GAME}</h2><span class="dim sm">${esc(V.code)}</span></div>${bar}<div class="turn${V.waiting===ME?" me":""}">${!/answer|reveal/.test(V.step)&&V.turn!==ME?tok(t).replace(/ data-p="[^"]*"/,""):""}<div>${status}${tab!=="log"?`<div class="sm" style="font-weight:400">${esc(last)}</div>`:""}</div>${V.limit?`<span class="clk"></span>`:""}${V.step==="answer"&&V.q?`<span class="trio">${[V.q.who,V.q.how,V.q.where].map(mini).join("")}</span>`:""}</div><div class="tabs" role="tablist">${[["train","Train"],["notes","Notebook"],["cards","Cards"],["log","Story"]].map(([k,n])=>`<button role="tab" data-tab="${k}" aria-selected="${tab===k}">${n}</button>`).join("")}</div><main>${body}</main><div class="act">${A}</div>`;
  put(html)}
 /* ---------- slow turns: reminder, nudge and turn timer (see nudge.js) ---------- */
-const clock=nudgeClock(),phone=nudgePhone(()=>!LS.g("quiet")),mins=s=>s/60===1?"1 minute":s/60+" minutes";
+const clock=nudgeClock(),phone=nudgePhone(()=>soundMode()!=="off"),mins=s=>s/60===1?"1 minute":s/60+" minutes";
 const NLINES=["checks the pocket watch. Tick tock!","blows the whistle. Your move, detective!","orders another coffee while you think.","is drumming on the table. All eyes are on you!","wonders if you've nodded off. Your move!"];
 let nudgedAt=0,reminded="",warned="",offered="";
 const clockTick=()=>clock.tick(S.gid+":"+S.rev,S.gid+":"+S.tn,Engine.waiting(S)===S.players[S.turn].pid);
@@ -882,15 +1003,16 @@ document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b||
  else if(d.drop){const p=pl(d.drop);show(`<h2>Remove ${esc(p.name)}?</h2><p>Their phone is offline. If they're only out of signal, wait for them instead. If you remove them, their cards are shared out and they can't come back to this game.</p><div class="row"><button class="ghost" data-a="close">Wait</button><button class="go" data-cut="${esc(d.drop)}">Remove</button></div>`)}
  else if(d.nobot){if(S&&Engine.dropBot(S,d.nobot))push()}
  else if(d.smart){if(S&&S.phase==="lobby"){S.level=d.smart;LS.s("smart",d.smart);S.rev++;push()}}
+ else if(d.sound)setSound(d.sound);
  else if(d.limit){if(S&&S.phase==="lobby"){S.limit=+d.limit;LS.s("limit",S.limit);S.rev++;push()}}
  else if(d.cut){close();gone[d.cut]=Date.now();if(Engine.leave(S,d.cut))push()}
- else if(d.show){close();act({t:"show",card:d.show})}
+ else if(d.show){snd("card",1);close();act({t:"show",card:d.show})}
  else if(d.mark){const m=M(),o=[undefined,"x","q","y"],n=o[(o.indexOf(m[d.mark])+1)%4];n?m[d.mark]=n:delete m[d.mark];LS.s(mkey,m);draw()}
  else if(d.pick){const[k,v]=d.pick.split(":");pick[k]=v;picker(pick.kind)}
  else switch(d.a){
   case"endclose":{const w=endBox.className.includes("solved");endClose();if(w&&V&&V.winner)gems();break}
-  case"replay":ending(V.sol,!!V.winner,V.winner?V.winner===ME?"You":V.winName||"":"");break;
-  case"seewin":case"seelose":{const R=L=>L[Engine.rnd(L.length)][0];ending([R(WHO),R(HOW),R(CAR)],d.a==="seewin",d.a==="seewin"?"You":"");break}
+  case"replay":replayed=true;ending(V.sol,!!V.winner,V.winner?V.winner===ME?"You":V.winName||"":"");break;
+  case"seewin":case"seelose":{replayed=true;const R=L=>L[Engine.rnd(L.length)][0];ending([R(WHO),R(HOW),R(CAR)],d.a==="seewin",d.a==="seewin"?"You":"");break}
   case"close":close();if(V)due(V);break;
   case"clue":clueSheet();break;case"ride":close();tab="train";draw();scrollTo(0,0);break;case"late":show(`<h2>End your last chance?</h2><p>If you stop now without accusing, the thief gets away. A guess is better than nothing.</p><div class="row"><button class="ghost" data-a="end!">Let them go</button><button class="go" data-a="accuse">Accuse</button></div>`);break;case"end!":close();act({t:"end"});break;case"stay":clearInterval(leaving?.t);clearInterval(handing?.t);leaving=null;handing=null;close();if(isHost())push();break;case"gone":leave(true);break;
   case"rules":rules();break;case"story":story();break;case"demo":demo();break;case"host":err="";hostNew();break;
@@ -899,7 +1021,7 @@ document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b||
   case"resume":close();S=LS.g("host");code=S.code;connect();push();break;
   case"share":{const u=location.href.split("#")[0]+"#"+V.code,t="Join my game of "+GAME+". Code "+V.code+": ";navigator.share?navigator.share({text:t+u}).catch(()=>{}):location.href="https://wa.me/?text="+encodeURIComponent(t+u);break}
   case"nudge":nudgedAt=Date.now();draw();if(isHost())passNudge(ME);else pub("h",{pub:PUB,b:seal({t:"nudge"},hostPub)});break;
-  case"sound":LS.s("quiet",LS.g("quiet")?null:1);draw();if(!LS.g("quiet"))phone.alert("This is how a nudge sounds.");break;
+  case"sounds":soundSheet();break;
   case"addbot":if(S&&Engine.addBot(S))push();break;
   case"fillbots":if(S){while(Engine.addBot(S));push()}break;
   case"start":{const x=Engine.start(S);x?toast(x):push();break}
