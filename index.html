@@ -539,7 +539,7 @@ function netMsg(){
  if(!navigator.onLine)return"This phone is offline. Turn on Wi-Fi or mobile data.";
  if(Date.now()-startAt<12000)return"Connecting…";
  return"Your internet works, but the game can't reach its relay. If you opened this inside another app, open it in Chrome instead. Otherwise switch between Wi-Fi and mobile data."}
-let nets=[],S=null,V=null,code=null,name=LS.g("name")||"",tab="train",hostPub=null,lastPong=0,lastNet=0,seenOn={},noteSeen=0,err="",timer=null,wake=null,sentAt=0;
+let nets=[],S=null,V=null,code=null,name=LS.g("name")||"",tab="train",hostPub=null,lastPong=0,lastNet=0,seenOn={},noteSeen=0,noteGame="",err="",timer=null,wake=null,sentAt=0;
 const isHost=()=>!!S;
 // channel name keeps the old game name on purpose; players never see it
 const top_=x=>"rosmysterynight/v2/"+code+"/"+x;
@@ -655,6 +655,8 @@ function setV(v){
  if(old&&(v.gid!==old.gid||v.phase!==old.phase)){close();endClose();if(v.phase==="play")tab="train"}
  if(old&&old.step!==v.step&&!sheet.dataset.keep)close();
  LS.s("in",{code:v.code,host:isHost()});if(!bots)tabLive(v.code);
+ // notes are numbered from 1 in every game, so what was seen last game must not count
+ if(noteGame!==v.code+v.gid){noteGame=v.code+v.gid;noteSeen=0}
  if(v.note&&v.note.id>Math.max(noteSeen,LS.g("n"+v.code+v.gid)||0)){noteSeen=v.note.id;LS.s("n"+v.code+v.gid,noteSeen);const hold=!old?0:v.note.perk?1850:/tip|pass|dud/.test(v.note.k)?2100:v.note.k==="wrong"?1300:0;hold?noteWait=setTimeout(()=>V&&V.gid===v.gid&&V.phase==="play"?showNote(v.note):0,hold):v.phase==="play"?showNote(v.note):0}
  else if(!due(v)&&v.step==="clue"&&v.turn===ME&&old&&old.step!=="clue")noteWait=setTimeout(()=>V&&V.step==="clue"&&V.turn===ME&&sheet.hidden?clueSheet():0,old.dice?.id!==v.dice?.id?2000:0);
  if(old&&v.waiting===ME&&old.waiting!==ME){try{navigator.vibrate?.(120)}catch{}}
